@@ -59,6 +59,38 @@ public class FileRepository : BaseRepository, IFileRepository
         ExecuteNonQuery(sql, p);
     }
 
+    public void UpdateFileName(int fileId, string newFileName)
+    {
+        const string sql = "UPDATE dbo.Files SET FileName = @FileName WHERE FileId = @FileId;";
+        var p = new[]
+        {
+            new SqlParameter("@FileId", SqlDbType.Int) { Value = fileId },
+            new SqlParameter("@FileName", SqlDbType.NVarChar, 255) { Value = newFileName }
+        };
+        ExecuteNonQuery(sql, p);
+    }
+
+    public void UpdateFileAfterNewVersion(int fileId, string storedFileName, string storedPath, long sizeBytes, byte[] fileHash)
+    {
+        const string sql = @"
+            UPDATE dbo.Files
+            SET StoredFileName = @StoredFileName,
+                StoredPath = @StoredPath,
+                SizeBytes = @SizeBytes,
+                FileHash = @FileHash,
+                UploadedAt = SYSUTCDATETIME()
+            WHERE FileId = @FileId;";
+        var p = new[]
+        {
+            new SqlParameter("@FileId", SqlDbType.Int) { Value = fileId },
+            new SqlParameter("@StoredFileName", SqlDbType.NVarChar, 255) { Value = storedFileName },
+            new SqlParameter("@StoredPath", SqlDbType.NVarChar, 500) { Value = storedPath },
+            new SqlParameter("@SizeBytes", SqlDbType.BigInt) { Value = sizeBytes },
+            new SqlParameter("@FileHash", SqlDbType.VarBinary, 32) { Value = fileHash }
+        };
+        ExecuteNonQuery(sql, p);
+    }
+
     public void InsertVersion(FileVersion version)
     {
         const string sql = @"

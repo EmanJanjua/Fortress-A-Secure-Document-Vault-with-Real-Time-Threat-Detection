@@ -29,11 +29,13 @@ public interface IUserRepository
 public interface IVaultRepository
 {
     Vault? GetById(int vaultId);
+    IReadOnlyList<Vault> GetAllVaults();
     IReadOnlyList<Vault> GetVaultsByOwner(int ownerId);
     IReadOnlyList<Vault> GetAccessibleVaults(int userId);
     int CreateVault(Vault vault);
     void UpdateVault(Vault vault);
     VaultAccess? GetAccess(int vaultId, int userId);
+    IReadOnlyList<VaultAccess> GetAccessList(int vaultId);
     void SetAccess(VaultAccess access);
     void RemoveAccess(int vaultId, int userId);
 }
@@ -43,7 +45,9 @@ public interface IFileRepository
     VaultFile? GetById(int fileId);
     IReadOnlyList<VaultFile> GetFilesByVault(int vaultId);
     int InsertFile(VaultFile file);
+    void UpdateFileName(int fileId, string newFileName);
     void UpdateFileStatus(int fileId, string status);
+    void UpdateFileAfterNewVersion(int fileId, string storedFileName, string storedPath, long sizeBytes, byte[] fileHash);
     void InsertVersion(FileVersion version);
     IReadOnlyList<FileVersion> GetVersions(int fileId);
 }
@@ -106,4 +110,11 @@ public interface INotificationRepository
     int Insert(EmailNotification notification);
     IReadOnlyList<EmailNotification> GetAllRecent(int count = 100);
     IReadOnlyList<EmailNotification> GetByUserId(int userId, int count = 100);
+}
+
+public interface IRoleRepository
+{
+    IReadOnlyList<RoleInfo> GetAllRoles();
+    IReadOnlyList<PermissionInfo> GetAllPermissions();
+    Dictionary<int, IReadOnlyList<string>> GetRolePermissionsMap();
 }

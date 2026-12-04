@@ -83,10 +83,10 @@ public class AccessGuard : IAccessGuard
             if (vault.OwnerId != user.UserId && !user.IsSystemAccount)
             {
                 var access = _vaultRepository.GetAccess(vac.VaultId, user.UserId);
-                if (access == null)
+                if (access == null || (access.ExpiresAt.HasValue && access.ExpiresAt.Value <= DateTime.UtcNow))
                 {
-                    _threatEngine.RecordEvent(user.UserId, "ACCESS_DENIED", $"No access grant for Vault {vac.VaultId}");
-                    _auditLogger.Log(user.UserId, permissionCode, resource, AuditResult.Denied, "No VaultAccess grant found");
+                    _threatEngine.RecordEvent(user.UserId, "ACCESS_DENIED", $"No active access grant for Vault {vac.VaultId}");
+                    _auditLogger.Log(user.UserId, permissionCode, resource, AuditResult.Denied, "No active VaultAccess grant found");
                     return false;
                 }
 

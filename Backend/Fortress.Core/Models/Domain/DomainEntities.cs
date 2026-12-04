@@ -174,6 +174,20 @@ public class EmailNotification
     public string? ErrorMessage { get; set; }
 }
 
+public class RoleInfo
+{
+    public int RoleId { get; set; }
+    public string RoleName { get; set; } = string.Empty;
+    public string? Description { get; set; }
+}
+
+public class PermissionInfo
+{
+    public int PermissionId { get; set; }
+    public string Code { get; set; } = string.Empty;
+    public string? Description { get; set; }
+}
+
 public class AuditEntry
 {
     public long LogId { get; set; }

@@ -62,13 +62,49 @@ public class VaultService
 
         if (user.IsSystemAccount)
         {
-            return _vaultRepository.GetVaultsByOwner(user.UserId); // Or all vaults
+            return _vaultRepository.GetAllVaults();
         }
 
         return _vaultRepository.GetAccessibleVaults(user.UserId);
     }
 
-    public IReadOnlyList<VaultFile> GetVaultFiles(User user, int vaultId, string? stepUpOtp = null)
+    public Vault GetVaultById(User user, int vaultId)
+    {
+        if (user == null) throw new ArgumentNullException(nameof(user));
+        var vault = _vaultRepository.GetById(vaultId) ?? throw new FortressException("Vault not found.");
+        if (!user.IsSystemAccount && vault.OwnerId != user.UserId)
+        {
+            var access = _vaultRepository.GetAccess(vaultId, user.UserId);
+            if (access == null || !access.CanView || (access.ExpiresAt.HasValue && access.ExpiresAt.Value <= DateTime.UtcNow))
+                throw new AccessDeniedException("You do not have view access to this vault.", "VAULT_VIEW", $"VaultId:{vaultId}");
+        }
+        return vault;
+    }
+
+    public Vault UpdateVault(User user, int vaultId, string name, string description, VaultClassification classification, bool isActive)
+    {
+        if (user == null) throw new ArgumentNullException(nameof(user));
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Vault name cannot be empty.", nameof(name));
+
+        var vault = _vaultRepository.GetById(vaultId) ?? throw new FortressException("Vault not found.");
+        if (vault.OwnerId != user.UserId && !user.IsSystemAccount)
+            throw new AccessDeniedException("Only the vault owner or Super User can update vault settings.", "VAULT_UPDATE", $"VaultId:{vaultId}");
+
+        if (!_accessGuard.Check(user, "VAULT_UPDATE", $"VaultId:{vaultId}"))
+            throw new AccessDeniedException("Permission denied to update vault.", "VAULT_UPDATE", $"VaultId:{vaultId}");
+
+        vault.Name = name.Trim();
+        vault.Description = description.Trim();
+        vault.Classification = classification;
+        vault.IsActive = isActive;
+        vault.UpdatedAt = DateTime.UtcNow;
+
+        _vaultRepository.UpdateVault(vault);
+        _auditLogger.Log(user.UserId, "VAULT_UPDATE", $"VaultId:{vaultId}|Classification:{classification}", AuditResult.Allowed);
+        return vault;
+    }
+
+    public IReadOnlyList<VaultFile> GetVaultFiles(User user, int vaultId, string? stepUpOtp = null, UserSession? activeSession = null)
     {
         if (user == null) throw new ArgumentNullException(nameof(user));
 
@@ -78,8 +114,8 @@ public class VaultService
             throw new FortressException("Vault not found or is inactive.");
         }
 
-        bool isOtpVerified = false;
-        if (vault.Classification == VaultClassification.TopSecret && !user.IsSystemAccount)
+        bool isOtpVerified = activeSession != null && activeSession.HasValidTopSecretStepUp(vaultId);
+        if (vault.Classification == VaultClassification.TopSecret && !user.IsSystemAccount && !isOtpVerified)
         {
             if (string.IsNullOrWhiteSpace(stepUpOtp))
             {
@@ -103,7 +139,15 @@ public class VaultService
         return _fileRepository.GetFilesByVault(vaultId);
     }
 
-    public void GrantAccess(User owner, int vaultId, int targetUserId, bool canView, bool canDownload, bool canUpload, bool canShare)
+    public IReadOnlyList<VaultAccess> GetAccessList(User actor, int vaultId)
+    {
+        var vault = _vaultRepository.GetById(vaultId) ?? throw new FortressException("Vault not found.");
+        if (vault.OwnerId != actor.UserId && !actor.IsSystemAccount)
+            throw new AccessDeniedException("Only the vault owner or Super User can inspect vault permissions.");
+        return _vaultRepository.GetAccessList(vaultId);
+    }
+
+    public void GrantAccess(User owner, int vaultId, int targetUserId, bool canView, bool canDownload, bool canUpload, bool canShare, DateTime? expiresAt = null)
     {
         var vault = _vaultRepository.GetById(vaultId);
         if (vault == null) throw new FortressException("Vault not found.");
@@ -122,7 +166,8 @@ public class VaultService
             CanUpload = canUpload,
             CanShare = canShare,
             GrantedAt = DateTime.UtcNow,
-            GrantedBy = owner.UserId
+            GrantedBy = owner.UserId,
+            ExpiresAt = expiresAt
         };
 
         _vaultRepository.SetAccess(access);

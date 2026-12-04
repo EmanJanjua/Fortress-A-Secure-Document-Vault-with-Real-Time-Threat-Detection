@@ -18,6 +18,12 @@ public class VaultRepository : BaseRepository, IVaultRepository
         return ExecuteReaderSingle(sql, MapVault, p);
     }
 
+    public IReadOnlyList<Vault> GetAllVaults()
+    {
+        const string sql = "SELECT * FROM dbo.Vaults ORDER BY CreatedAt DESC;";
+        return ExecuteReader(sql, MapVault);
+    }
+
     public IReadOnlyList<Vault> GetVaultsByOwner(int ownerId)
     {
         const string sql = "SELECT * FROM dbo.Vaults WHERE OwnerId = @OwnerId AND IsActive = 1 ORDER BY CreatedAt DESC;";
@@ -32,7 +38,7 @@ public class VaultRepository : BaseRepository, IVaultRepository
             FROM dbo.Vaults V
             LEFT JOIN dbo.VaultAccess VA ON V.VaultId = VA.VaultId
             WHERE V.IsActive = 1
-              AND (V.OwnerId = @UserId OR (VA.UserId = @UserId AND VA.CanView = 1))
+              AND (V.OwnerId = @UserId OR (VA.UserId = @UserId AND VA.CanView = 1 AND (VA.ExpiresAt IS NULL OR VA.ExpiresAt > SYSUTCDATETIME())))
             ORDER BY V.CreatedAt DESC;";
 
         var p = new[] { new SqlParameter("@UserId", SqlDbType.Int) { Value = userId } };
@@ -91,6 +97,13 @@ public class VaultRepository : BaseRepository, IVaultRepository
         return ExecuteReaderSingle(sql, MapVaultAccess, p);
     }
 
+    public IReadOnlyList<VaultAccess> GetAccessList(int vaultId)
+    {
+        const string sql = "SELECT * FROM dbo.VaultAccess WHERE VaultId = @VaultId ORDER BY GrantedAt ASC;";
+        var p = new[] { new SqlParameter("@VaultId", SqlDbType.Int) { Value = vaultId } };
+        return ExecuteReader(sql, MapVaultAccess, p);
+    }
+
     public void SetAccess(VaultAccess access)
     {
         const string sql = @"
@@ -98,10 +111,10 @@ public class VaultRepository : BaseRepository, IVaultRepository
             USING (SELECT @VaultId AS VaultId, @UserId AS UserId) AS source
             ON (target.VaultId = source.VaultId AND target.UserId = source.UserId)
             WHEN MATCHED THEN
-                UPDATE SET CanView = @CanView, CanDownload = @CanDownload, CanUpload = @CanUpload, CanShare = @CanShare, GrantedBy = @GrantedBy
+                UPDATE SET CanView = @CanView, CanDownload = @CanDownload, CanUpload = @CanUpload, CanShare = @CanShare, GrantedBy = @GrantedBy, ExpiresAt = @ExpiresAt
             WHEN NOT MATCHED THEN
-                INSERT (VaultId, UserId, CanView, CanDownload, CanUpload, CanShare, GrantedAt, GrantedBy)
-                VALUES (@VaultId, @UserId, @CanView, @CanDownload, @CanUpload, @CanShare, SYSUTCDATETIME(), @GrantedBy);";
+                INSERT (VaultId, UserId, CanView, CanDownload, CanUpload, CanShare, GrantedAt, GrantedBy, ExpiresAt)
+                VALUES (@VaultId, @UserId, @CanView, @CanDownload, @CanUpload, @CanShare, SYSUTCDATETIME(), @GrantedBy, @ExpiresAt);";
 
         var p = new[]
         {
@@ -111,7 +124,8 @@ public class VaultRepository : BaseRepository, IVaultRepository
             new SqlParameter("@CanDownload", SqlDbType.Bit) { Value = access.CanDownload },
             new SqlParameter("@CanUpload", SqlDbType.Bit) { Value = access.CanUpload },
             new SqlParameter("@CanShare", SqlDbType.Bit) { Value = access.CanShare },
-            new SqlParameter("@GrantedBy", SqlDbType.Int) { Value = access.GrantedBy }
+            new SqlParameter("@GrantedBy", SqlDbType.Int) { Value = access.GrantedBy },
+            new SqlParameter("@ExpiresAt", SqlDbType.DateTime2) { Value = (object?)access.ExpiresAt ?? DBNull.Value }
         };
 
         ExecuteNonQuery(sql, p);
@@ -157,7 +171,18 @@ public class VaultRepository : BaseRepository, IVaultRepository
             CanUpload = rdr.GetBoolean(rdr.GetOrdinal("CanUpload")),
             CanShare = rdr.GetBoolean(rdr.GetOrdinal("CanShare")),
             GrantedAt = rdr.GetDateTime(rdr.GetOrdinal("GrantedAt")),
-            GrantedBy = rdr.GetInt32(rdr.GetOrdinal("GrantedBy"))
+            GrantedBy = rdr.GetInt32(rdr.GetOrdinal("GrantedBy")),
+            ExpiresAt = HasColumn(rdr, "ExpiresAt") && !rdr.IsDBNull(rdr.GetOrdinal("ExpiresAt"))
+                ? DateTime.SpecifyKind(rdr.GetDateTime(rdr.GetOrdinal("ExpiresAt")), DateTimeKind.Utc)
+                : null
         };
+    }
+
+    private static bool HasColumn(SqlDataReader rdr, string columnName)
+    {
+        for (int i = 0; i < rdr.FieldCount; i++)
+            if (string.Equals(rdr.GetName(i), columnName, StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
     }
 }

@@ -63,7 +63,7 @@ public class FileService
         if (!File.Exists(sourceFilePath)) throw new FileNotFoundException("Source file does not exist.", sourceFilePath);
 
         // 1. Authorization check
-        var ctx = new VaultAccessContext { VaultId = vaultId, RequestedAction = "UPLOAD" };
+        var ctx = new VaultAccessContext { VaultId = vaultId, RequestedAction = "UPLOAD", IsOtpVerifiedForTopSecret = true };
         if (!_accessGuard.Check(user, "FILE_UPLOAD", $"VaultId:{vaultId}", ctx))
         {
             throw new AccessDeniedException("Upload access denied to this vault.", "FILE_UPLOAD", $"VaultId:{vaultId}");
@@ -142,9 +142,189 @@ public class FileService
     }
 
     /// <summary>
+    /// Stream Upload (Web API): Validates extension, size, magic bytes, computes SHA-256, writes disk blob + v1 metadata.
+    /// </summary>
+    public VaultFile UploadFileStream(
+        User user,
+        int vaultId,
+        Stream contentStream,
+        string fileName,
+        string? contentType = null,
+        UserSession? activeSession = null)
+    {
+        if (user == null) throw new ArgumentNullException(nameof(user));
+        if (contentStream == null) throw new ArgumentNullException(nameof(contentStream));
+
+        string safeName = Path.GetFileName(fileName);
+        if (string.IsNullOrWhiteSpace(safeName))
+            throw new FileValidationException("File name cannot be empty.", fileName);
+
+        bool topSecretOk = activeSession != null && activeSession.HasValidTopSecretStepUp(vaultId);
+        var ctx = new VaultAccessContext { VaultId = vaultId, RequestedAction = "UPLOAD", IsOtpVerifiedForTopSecret = topSecretOk };
+        if (!_accessGuard.Check(user, "FILE_UPLOAD", $"VaultId:{vaultId}", ctx))
+            throw new AccessDeniedException("Upload access denied to this vault.", "FILE_UPLOAD", $"VaultId:{vaultId}");
+
+        string extension = Path.GetExtension(safeName).ToLowerInvariant();
+        if (!AllowedExtensions.Contains(extension))
+            throw new FileValidationException($"File extension '{extension}' is not permitted.", safeName);
+
+        string vaultDir = Path.Combine(_storageRoot, $"Vault_{vaultId}");
+        if (!Directory.Exists(vaultDir)) Directory.CreateDirectory(vaultDir);
+
+        string storedFileName = $"{Guid.NewGuid():N}{extension}";
+        string fullStoredPath = Path.Combine(vaultDir, storedFileName);
+        string relativeStoredPath = Path.Combine($"Vault_{vaultId}", storedFileName);
+
+        try
+        {
+            long writtenBytes;
+            byte[] fileHash;
+            using (var dest = new FileStream(fullStoredPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                contentStream.CopyTo(dest);
+                writtenBytes = dest.Length;
+            }
+
+            if (writtenBytes <= 0 || writtenBytes > MaxFileSizeBytes)
+                throw new FileValidationException($"File size ({writtenBytes} bytes) exceeds allowed range (1 B - 25 MB).", safeName);
+
+            ValidateFileSignature(fullStoredPath, extension);
+
+            using (var hashStream = new FileStream(fullStoredPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                fileHash = CryptoHelper.ComputeSha256(hashStream);
+            }
+
+            var vaultFile = new VaultFile
+            {
+                VaultId = vaultId,
+                FileName = safeName,
+                StoredFileName = storedFileName,
+                StoredPath = relativeStoredPath,
+                Extension = extension,
+                ContentType = string.IsNullOrWhiteSpace(contentType) ? GetMimeType(extension) : contentType,
+                SizeBytes = writtenBytes,
+                UploadedBy = user.UserId,
+                UploadedAt = DateTime.UtcNow,
+                FileHash = fileHash,
+                Status = FileStatus.Active
+            };
+
+            vaultFile.FileId = _fileRepository.InsertFile(vaultFile);
+            _auditLogger.Log(user.UserId, "FILE_UPLOAD", safeName, AuditResult.Allowed);
+            return vaultFile;
+        }
+        catch
+        {
+            if (File.Exists(fullStoredPath))
+            {
+                try { File.Delete(fullStoredPath); } catch { }
+            }
+            throw;
+        }
+    }
+
+    public FileVersion UploadNewVersionStream(
+        User user,
+        int fileId,
+        Stream contentStream,
+        string fileName,
+        UserSession? activeSession = null)
+    {
+        if (user == null) throw new ArgumentNullException(nameof(user));
+        var existing = _fileRepository.GetById(fileId);
+        if (existing == null || existing.Status != FileStatus.Active)
+            throw new FileNotFoundException("Target file not found or inactive.");
+
+        bool topSecretOk = activeSession != null && activeSession.HasValidTopSecretStepUp(existing.VaultId);
+        var ctx = new VaultAccessContext { VaultId = existing.VaultId, RequestedAction = "UPLOAD", IsOtpVerifiedForTopSecret = topSecretOk };
+        if (!_accessGuard.Check(user, "FILE_UPLOAD", $"FileId:{fileId}", ctx))
+            throw new AccessDeniedException("Permission denied to upload a new version.", "FILE_UPLOAD", $"FileId:{fileId}");
+
+        string safeName = Path.GetFileName(fileName);
+        string extension = Path.GetExtension(safeName).ToLowerInvariant();
+        if (!string.Equals(extension, existing.Extension, StringComparison.OrdinalIgnoreCase))
+            throw new FileValidationException($"New version extension '{extension}' must match '{existing.Extension}'.", safeName);
+
+        var versions = _fileRepository.GetVersions(fileId);
+        int nextVersion = versions.Count > 0 ? versions.Max(v => v.VersionNumber) + 1 : 1;
+
+        string vaultDir = Path.Combine(_storageRoot, $"Vault_{existing.VaultId}");
+        if (!Directory.Exists(vaultDir)) Directory.CreateDirectory(vaultDir);
+
+        string storedFileName = $"{Guid.NewGuid():N}{extension}";
+        string fullStoredPath = Path.Combine(vaultDir, storedFileName);
+        string relativeStoredPath = Path.Combine($"Vault_{existing.VaultId}", storedFileName);
+
+        try
+        {
+            long writtenBytes;
+            byte[] fileHash;
+            using (var dest = new FileStream(fullStoredPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                contentStream.CopyTo(dest);
+                writtenBytes = dest.Length;
+            }
+
+            if (writtenBytes <= 0 || writtenBytes > MaxFileSizeBytes)
+                throw new FileValidationException($"File size ({writtenBytes} bytes) exceeds allowed range (1 B - 25 MB).", safeName);
+
+            ValidateFileSignature(fullStoredPath, extension);
+
+            using (var hashStream = new FileStream(fullStoredPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                fileHash = CryptoHelper.ComputeSha256(hashStream);
+            }
+
+            var newVer = new FileVersion
+            {
+                FileId = fileId,
+                VersionNumber = nextVersion,
+                StoredPath = relativeStoredPath,
+                FileHash = fileHash,
+                SizeBytes = writtenBytes,
+                UploadedBy = user.UserId,
+                UploadedAt = DateTime.UtcNow
+            };
+
+            _fileRepository.InsertVersion(newVer);
+            _fileRepository.UpdateFileAfterNewVersion(fileId, storedFileName, relativeStoredPath, writtenBytes, fileHash);
+            _auditLogger.Log(user.UserId, "FILE_VERSION_UPLOAD", $"FileId:{fileId}|v{nextVersion}", AuditResult.Allowed);
+            return newVer;
+        }
+        catch
+        {
+            if (File.Exists(fullStoredPath))
+            {
+                try { File.Delete(fullStoredPath); } catch { }
+            }
+            throw;
+        }
+    }
+
+    public VaultFile RenameFile(User user, int fileId, string newFileName, UserSession? activeSession = null)
+    {
+        if (user == null) throw new ArgumentNullException(nameof(user));
+        var file = _fileRepository.GetById(fileId) ?? throw new FileNotFoundException("File not found.");
+        bool topSecretOk = activeSession != null && activeSession.HasValidTopSecretStepUp(file.VaultId);
+        var ctx = new VaultAccessContext { VaultId = file.VaultId, RequestedAction = "UPLOAD", IsOtpVerifiedForTopSecret = topSecretOk };
+        if (!_accessGuard.Check(user, "FILE_UPLOAD", $"FileId:{fileId}", ctx))
+            throw new AccessDeniedException("Permission denied to edit file metadata.", "FILE_UPLOAD", $"FileId:{fileId}");
+
+        string sanitized = Path.GetFileName(newFileName?.Trim() ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(sanitized))
+            throw new ArgumentException("File name cannot be empty.", nameof(newFileName));
+
+        _fileRepository.UpdateFileName(fileId, sanitized);
+        file.FileName = sanitized;
+        _auditLogger.Log(user.UserId, "FILE_METADATA_UPDATE", $"FileId:{fileId}|{sanitized}", AuditResult.Allowed);
+        return file;
+    }
+
+    /// <summary>
     /// Secure Download: Verifies authorization, anti-path-traversal, checks SHA-256 integrity, and returns FileStream.
     /// </summary>
-    public (Stream ContentStream, VaultFile Metadata) DownloadFile(User user, int fileId)
+    public (Stream ContentStream, VaultFile Metadata) DownloadFile(User user, int fileId, int? versionNumber = null, UserSession? activeSession = null)
     {
         if (user == null) throw new ArgumentNullException(nameof(user));
 
@@ -154,19 +334,30 @@ public class FileService
             throw new FileNotFoundException("Requested file record not found or is quarantined.");
         }
 
-        // 1. Authorization check
-        var ctx = new VaultAccessContext { VaultId = file.VaultId, RequestedAction = "DOWNLOAD" };
+        // 1. Authorization check (supports 10-min session/vault TopSecret token)
+        bool topSecretOk = activeSession != null && activeSession.HasValidTopSecretStepUp(file.VaultId);
+        var ctx = new VaultAccessContext { VaultId = file.VaultId, RequestedAction = "DOWNLOAD", IsOtpVerifiedForTopSecret = topSecretOk };
         if (!_accessGuard.Check(user, "FILE_DOWNLOAD", $"FileId:{fileId}", ctx))
         {
             throw new AccessDeniedException("Download access denied for this file.", "FILE_DOWNLOAD", $"FileId:{fileId}");
         }
 
+        string targetRelativePath = file.StoredPath;
+        byte[] expectedHash = file.FileHash;
+        if (versionNumber.HasValue)
+        {
+            var ver = _fileRepository.GetVersions(fileId).FirstOrDefault(v => v.VersionNumber == versionNumber.Value)
+                ?? throw new FileNotFoundException($"Version {versionNumber.Value} not found.");
+            targetRelativePath = ver.StoredPath;
+            expectedHash = ver.FileHash;
+        }
+
         // 2. Prevent Path Traversal
-        string fullPath = Path.GetFullPath(Path.Combine(_storageRoot, file.StoredPath));
+        string fullPath = Path.GetFullPath(Path.Combine(_storageRoot, targetRelativePath));
         if (!fullPath.StartsWith(_storageRoot, StringComparison.OrdinalIgnoreCase))
         {
             _threatEngine.RecordEvent(user.UserId, "ACCESS_DENIED", "Path traversal attack detected during download");
-            _auditLogger.Log(user.UserId, "SECURITY_ALERT_PATH_TRAVERSAL", file.StoredPath, AuditResult.Denied);
+            _auditLogger.Log(user.UserId, "SECURITY_ALERT_PATH_TRAVERSAL", targetRelativePath, AuditResult.Denied);
             throw new FortressException("Security violation: Path traversal detected.");
         }
 
@@ -179,45 +370,39 @@ public class FileService
         using (var verifyStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             byte[] currentHash = CryptoHelper.ComputeSha256(verifyStream);
-            if (!CryptoHelper.ConstantTimeEquals(currentHash, file.FileHash))
+            if (!CryptoHelper.ConstantTimeEquals(currentHash, expectedHash))
             {
                 _auditLogger.Log(user.UserId, "FILE_INTEGRITY_TAMPERED", file.FileName, AuditResult.Denied);
                 throw new FortressException("File integrity violation: The stored document has been modified on disk.");
             }
         }
 
-        // 4. Download Frequency & Anomaly Detection
-        // Record download and evaluate if > 5 downloads within 2 minutes
-        _auditLogger.Log(user.UserId, "FILE_DOWNLOAD", file.FileName, AuditResult.Allowed);
+        // 4. Audit download
+        _auditLogger.Log(user.UserId, "FILE_DOWNLOAD", $"{file.FileName}{(versionNumber.HasValue ? $" (v{versionNumber})" : "")}", AuditResult.Allowed);
 
-        // Check recent download frequency
-        // (In production or demo, if user downloads rapidly, add threat points)
         var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
         return (stream, file);
     }
 
+    public (Stream ContentStream, VaultFile Metadata) DownloadFile(User user, int fileId) =>
+        DownloadFile(user, fileId, null, null);
+
     /// <summary>
-    /// Safe Delete: Soft-deletes metadata in SQL and removes file from local disk.
+    /// Safe Delete: Soft-deletes metadata in SQL while preserving immutable version records/blobs for auditability.
     /// </summary>
-    public void DeleteFile(User user, int fileId)
+    public void DeleteFile(User user, int fileId, UserSession? activeSession = null)
     {
         var file = _fileRepository.GetById(fileId);
         if (file == null) return;
 
-        var ctx = new VaultAccessContext { VaultId = file.VaultId, RequestedAction = "UPLOAD" };
+        bool topSecretOk = activeSession != null && activeSession.HasValidTopSecretStepUp(file.VaultId);
+        var ctx = new VaultAccessContext { VaultId = file.VaultId, RequestedAction = "UPLOAD", IsOtpVerifiedForTopSecret = topSecretOk };
         if (!_accessGuard.Check(user, "FILE_UPLOAD", $"FileId:{fileId}", ctx))
         {
             throw new AccessDeniedException("Permission denied to delete file.", "FILE_DELETE", $"FileId:{fileId}");
         }
 
         _fileRepository.UpdateFileStatus(fileId, FileStatus.Deleted.ToString());
-
-        string fullPath = Path.GetFullPath(Path.Combine(_storageRoot, file.StoredPath));
-        if (File.Exists(fullPath))
-        {
-            try { File.Delete(fullPath); } catch { /* log suppression */ }
-        }
-
         _auditLogger.Log(user.UserId, "FILE_DELETE", file.FileName, AuditResult.Allowed);
     }
 

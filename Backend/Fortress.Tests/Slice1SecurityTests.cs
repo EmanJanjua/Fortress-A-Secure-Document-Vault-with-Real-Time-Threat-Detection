@@ -153,11 +153,13 @@ public class Slice1SecurityTests
         private readonly Vault _vault;
         public StubVaultRepo(VaultClassification c) => _vault = new Vault { VaultId = 3, Name = "Exec", Classification = c, OwnerId = 1, IsActive = true };
         public Vault? GetById(int vaultId) => vaultId == 3 ? _vault : null;
+        public IReadOnlyList<Vault> GetAllVaults() => new[] { _vault };
         public IReadOnlyList<Vault> GetVaultsByOwner(int ownerId) => Array.Empty<Vault>();
         public IReadOnlyList<Vault> GetAccessibleVaults(int userId) => new[] { _vault };
         public int CreateVault(Vault vault) => 3;
         public void UpdateVault(Vault vault) { }
         public VaultAccess? GetAccess(int vaultId, int userId) => new() { VaultId = 3, UserId = userId, CanView = true };
+        public IReadOnlyList<VaultAccess> GetAccessList(int vaultId) => Array.Empty<VaultAccess>();
         public void SetAccess(VaultAccess access) { }
         public void RemoveAccess(int vaultId, int userId) { }
     }

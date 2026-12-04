@@ -7,8 +7,10 @@ using Fortress.Services.Audit;
 using Fortress.Services.Authentication;
 using Fortress.Services.Dashboards;
 using Fortress.Services.Email;
+using Fortress.Services.Files;
 using Fortress.Services.Otp;
 using Fortress.Services.Threat;
+using Fortress.Services.Vaults;
 using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -47,8 +49,9 @@ builder.Services.AddScoped<IAuditRepository, AuditRepository>();
 builder.Services.AddScoped<IUserSessionRepository, UserSessionRepository>();
 builder.Services.AddScoped<ISystemSettingRepository, SystemSettingRepository>();
 builder.Services.AddScoped<INotificationRepository, NotificationRepository>();
+builder.Services.AddScoped<IRoleRepository, RoleRepository>();
 
-// Core Security & Business Services (Slice 1)
+// Core Security & Business Services
 builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 builder.Services.AddScoped<AuditLogger>();
 builder.Services.AddScoped<IAuditLogger>(sp => sp.GetRequiredService<AuditLogger>());
@@ -58,6 +61,22 @@ builder.Services.AddScoped<IThreatEngine, ThreatEngine>();
 builder.Services.AddScoped<IAccessGuard, AccessGuard>();
 builder.Services.AddScoped<AuthenticationService>();
 builder.Services.AddScoped<DashboardService>();
+builder.Services.AddScoped<VaultService>();
+builder.Services.AddScoped<FileService>(sp =>
+{
+    var env = sp.GetRequiredService<IWebHostEnvironment>();
+    string configured = builder.Configuration["Storage:RootPath"] ?? "";
+    string rootPath = string.IsNullOrWhiteSpace(configured)
+        ? Path.GetFullPath(Path.Combine(env.ContentRootPath, "..", "..", "Storage"))
+        : Path.GetFullPath(configured);
+
+    return new FileService(
+        sp.GetRequiredService<IFileRepository>(),
+        sp.GetRequiredService<IAccessGuard>(),
+        sp.GetRequiredService<IAuditLogger>(),
+        sp.GetRequiredService<IThreatEngine>(),
+        rootPath);
+});
 
 var app = builder.Build();
 
