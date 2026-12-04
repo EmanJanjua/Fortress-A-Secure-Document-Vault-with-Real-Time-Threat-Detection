@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Register — Fortress Vault</title>
+  <link rel="stylesheet" href="../../css/reset.css" />
+  <link rel="stylesheet" href="../../css/theme.css" />
+  <link rel="stylesheet" href="../../css/components.css" />
+  <link rel="stylesheet" href="../../css/forms.css" />
+  <link rel="stylesheet" href="../../css/pages/auth.css" />
+</head>
+<body data-auth-page="register">
+  <div class="auth-viewport">
+    <div class="auth-window">
+      <div class="auth-window-bar">
+        <div class="window-dots">
+          <span class="window-dot red"></span>
+          <span class="window-dot amber"></span>
+          <span class="window-dot green"></span>
+        </div>
+        <span>Fortress — Member Registration</span>
+        <span class="demo-chip">Role: Member</span>
+      </div>
+      <div class="auth-window-body">
+        <div class="auth-header-row">
+          <a href="./login.html" class="btn-back-circle" id="auth-back-btn" title="Back to Login" aria-label="Back"></a>
+          <h1 class="auth-title">Create Account</h1>
+        </div>
+
+        <div id="reg-alert" class="alert alert-danger hidden"></div>
+
+        <form id="register-form" class="auth-frost-card" novalidate>
+          <div class="form-group">
+            <label class="form-label" for="reg-fullname">Full Name</label>
+            <input id="reg-fullname" type="text" class="form-control" maxlength="100" placeholder="e.g. UsmanTariq" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="reg-email">Email Address</label>
+            <input id="reg-email" type="email" class="form-control" maxlength="254" placeholder="usman@example.com" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="reg-password">Password</label>
+            <div class="input-with-action">
+              <input id="reg-password" type="password" class="form-control" placeholder="Minimum 8 characters" required />
+              <button type="button" class="input-eye-btn" data-toggle-password="reg-password" aria-label="Toggle password"></button>
+            </div>
+            <span class="form-hint">Backend enforces PBKDF2-HMAC-SHA512 (100,000 iterations). Minimum 8 characters.</span>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="reg-confirm">Confirm Password</label>
+            <div class="input-with-action">
+              <input id="reg-confirm" type="password" class="form-control" placeholder="Re-enter password" required />
+              <button type="button" class="input-eye-btn" data-toggle-password="reg-confirm" aria-label="Toggle confirm password"></button>
+            </div>
+          </div>
+
+          <div class="form-actions-center">
+            <button type="submit" class="btn btn-primary" id="reg-submit-btn">Register &amp; Send Verification OTP</button>
+            <a href="./login.html" class="btn-link-cancel">Cancel</a>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="../../js/modules/auth-pages.js"></script>
+</body>
+</html>

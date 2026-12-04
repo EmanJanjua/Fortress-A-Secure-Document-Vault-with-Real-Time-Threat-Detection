@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Fortress — Secure Document Vault with Real-Time Threat Detection & Tamper-Evident Audit Hash Chain (Frontend Prototype)." />
+  <meta property="og:title" content="Fortress — Secure Document Vault Prototype" />
+  <meta property="og:description" content="Interactive HTML/CSS/JS prototype with 6 role-based dashboards, OTP 2FA, Top Secret vaults, threat scoring, and audit chain verification." />
+  <meta property="og:type" content="website" />
+  <title>Fortress — Secure Document Vault</title>
+  <link rel="stylesheet" href="./css/reset.css" />
+  <link rel="stylesheet" href="./css/theme.css" />
+  <link rel="stylesheet" href="./css/layout.css" />
+  <link rel="stylesheet" href="./css/components.css" />
+  <link rel="stylesheet" href="./css/forms.css" />
+  <link rel="stylesheet" href="./css/pages/auth.css" />
+</head>
+<body data-auth-page="welcome">
+  <div class="auth-viewport">
+    <div class="auth-window" style="max-width:680px;">
+      <div class="auth-window-bar">
+        <div class="window-dots">
+          <span class="window-dot red"></span>
+          <span class="window-dot amber"></span>
+          <span class="window-dot green"></span>
+        </div>
+        <span>Fortress Desktop Vault</span>
+        <span class="demo-chip">Prototype</span>
+      </div>
+      <div class="auth-window-body">
+        <div style="display:flex; align-items:center; gap:14px; margin-bottom:18px;">
+          <div class="sidebar-brand-icon" style="width:46px; height:46px;" id="welcome-shield-icon"></div>
+          <div>
+            <h1 style="font-size:22px; font-weight:700;">FORTRESS</h1>
+            <p class="text-muted" style="font-size:13px;">Secure Document Vault with Real-Time Threat Detection &amp; Tamper-Evident Audit Hash Chain</p>
+          </div>
+        </div>
+
+        <div id="active-session-banner" class="alert alert-info hidden">
+          <div>
+            Active demo session detected for <strong id="active-session-name"></strong>.
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="resume-dashboard-btn">Open Dashboard</button>
+        </div>
+
+        <div class="auth-frost-card">
+          <div class="panel-header" style="margin-bottom:10px;">
+            <span class="panel-title">Sign In or Create Account</span>
+            <span class="badge badge-info">18-Table Spec Aligned</span>
+          </div>
+          <p class="text-muted" style="font-size:13px; margin-bottom:16px;">
+            Enter the application through the 2FA authentication flow, or explore any of the 6 role-based workspaces using the prototype role launcher below.
+          </p>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <a href="./pages/auth/login.html" class="btn btn-primary" style="flex:1;">Sign In to Fortress</a>
+            <a href="./pages/auth/register.html" class="btn btn-secondary" style="padding:9px 18px; border-radius:999px;">Create Member Account</a>
+            <a href="./pages/sharing/shared-access.html?token=demo-guest-token-9f8e7d6c5b4a3210" class="btn btn-ghost">Open Sample Share Link</a>
+          </div>
+        </div>
+
+        <div class="beige-panel" style="margin-top:16px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <span style="font-size:13.5px; font-weight:700;">Prototype Quick Role Explorer (Demo Only)</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="reset-demo-btn">Reset Demo Data</button>
+          </div>
+          <p class="form-hint" style="margin-top:4px;">Launch directly into any role dashboard to inspect role-specific menus, permissions, and workflows:</p>
+          <div class="demo-role-grid">
+            <button type="button" class="btn btn-ghost btn-sm" data-demo-role="1">Super User</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-demo-role="2">Security Admin</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-demo-role="3">Vault Manager</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-demo-role="4">Member</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-demo-role="5">Guest</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-demo-role="6">Auditor</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="./js/modules/auth-pages.js"></script>
+</body>
+</html>

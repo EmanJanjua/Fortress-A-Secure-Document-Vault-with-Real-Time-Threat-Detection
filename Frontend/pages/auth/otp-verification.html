@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OTP Verification — Fortress Vault</title>
+  <link rel="stylesheet" href="../../css/reset.css" />
+  <link rel="stylesheet" href="../../css/theme.css" />
+  <link rel="stylesheet" href="../../css/components.css" />
+  <link rel="stylesheet" href="../../css/forms.css" />
+  <link rel="stylesheet" href="../../css/pages/auth.css" />
+</head>
+<body data-auth-page="otp">
+  <div class="auth-viewport">
+    <div class="auth-window">
+      <div class="auth-window-bar">
+        <div class="window-dots">
+          <span class="window-dot red"></span>
+          <span class="window-dot amber"></span>
+          <span class="window-dot green"></span>
+        </div>
+        <span>Fortress — 2FA Email Verification</span>
+        <span class="demo-chip" id="otp-purpose-badge">LOGIN</span>
+      </div>
+      <div class="auth-window-body">
+        <div class="auth-header-row">
+          <a href="./login.html" class="btn-back-circle" id="auth-back-btn" title="Back" aria-label="Back"></a>
+          <h1 class="auth-title">OTP Verification</h1>
+        </div>
+
+        <div class="alert alert-info" id="otp-demo-banner">
+          <div>
+            Sent 6-digit verification code to <strong id="otp-target-email">—</strong>.<br>
+            <span class="form-hint">Prototype Demo OTP: <strong class="mono" id="otp-demo-code">739201</strong> &bull; Expires in <span class="mono" id="otp-timer">05:00</span></span>
+          </div>
+        </div>
+
+        <div id="otp-alert" class="alert alert-danger hidden"></div>
+
+        <form id="otp-form" class="auth-frost-card" novalidate>
+          <div class="form-group">
+            <label class="form-label" for="otp-code-input">6-Digit Security Code</label>
+            <input id="otp-code-input" type="text" maxlength="6" class="form-control mono" style="font-size:20px; letter-spacing:6px; text-align:center;" placeholder="000000" required />
+            <span class="form-hint">Max 3 attempts per OTP. Resend cooldown: 60 seconds.</span>
+          </div>
+
+          <div class="form-actions-center">
+            <button type="submit" class="btn btn-primary" id="otp-submit-btn">Verify OTP</button>
+            <button type="button" class="btn btn-secondary" id="otp-resend-btn">Resend OTP</button>
+            <a href="./login.html" class="btn-link-cancel">Cancel</a>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="../../js/modules/auth-pages.js"></script>
+</body>
+</html>

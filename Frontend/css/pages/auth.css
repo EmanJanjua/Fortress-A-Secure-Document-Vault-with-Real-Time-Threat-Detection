@@ -1,0 +1,109 @@
+/* Centered Desktop Window Style for Auth & Public Screens (Matches Vault Edit Reference) */
+.auth-viewport {
+  min-height: 100vh;
+  background-color: var(--bg-app);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 18px;
+}
+
+.auth-window {
+  width: 100%;
+  max-width: 560px;
+  background-color: var(--panel-white);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-window);
+  overflow: hidden;
+}
+
+.auth-window-bar {
+  background-color: var(--bg-window-bar);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.window-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.window-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #D6CFC2;
+}
+
+.window-dot.red { background: #E9786C; }
+.window-dot.amber { background: #EAB65B; }
+.window-dot.green { background: #74BE7E; }
+
+.auth-window-body {
+  padding: 24px 28px 28px;
+  background-color: var(--bg-app);
+}
+
+.auth-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  margin-bottom: 18px;
+}
+
+.auth-header-row .btn-back-circle {
+  position: absolute;
+  left: 0;
+}
+
+.auth-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.auth-frost-card {
+  background-color: var(--panel-frost-strong);
+  border: 1px solid var(--border-frost);
+  border-radius: var(--radius-lg);
+  padding: 22px 22px 18px;
+  box-shadow: var(--shadow-card);
+}
+
+.auth-links-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 14px;
+  font-size: 13px;
+}
+
+.auth-links-row a {
+  color: var(--accent-orange);
+  font-weight: 600;
+}
+
+.auth-links-row a:hover {
+  text-decoration: underline;
+}
+
+.demo-role-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+@media (max-width: 560px) {
+  .demo-role-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .auth-window-body { padding: 18px; }
+}

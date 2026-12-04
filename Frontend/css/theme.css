@@ -1,0 +1,97 @@
+:root {
+  /* Primary Canvas: Warm Beige (Reference Image) */
+  --bg-app: #F5F0E6;
+  --bg-app-alt: #EDE6D8;
+  --bg-window-bar: #EFE9DC;
+
+  /* Panels & Cards: Frost Blue */
+  --panel-frost: #EBF5FC;
+  --panel-frost-strong: #D9ECFA;
+  --panel-white: #FCFBF8;
+  --input-bg: #F4F9FD;
+  --border-frost: #B8D9F0;
+  --border-subtle: #DFD8CA;
+
+  /* Primary Action Accent: Orange */
+  --accent-orange: #E86A24;
+  --accent-orange-hover: #D15815;
+  --accent-orange-active: #B84A0F;
+  --accent-orange-soft: #FCE8DC;
+
+  /* Secondary Controls: Muted Slate-Blue */
+  --btn-secondary: #52687D;
+  --btn-secondary-hover: #425568;
+
+  /* Typography */
+  --text-primary: #2B3440;
+  --text-secondary: #64748B;
+  --text-muted: #7C8B9B;
+  --text-on-orange: #FFFFFF;
+
+  /* Semantic Status Colors (Soft, Non-Neon) */
+  --status-success-text: #1F7A4C;
+  --status-success-bg: #E3F5EC;
+  --status-success-border: #B5E2CB;
+
+  --status-warn-text: #9A5506;
+  --status-warn-bg: #FEF3DC;
+  --status-warn-border: #F5D799;
+
+  --status-danger-text: #B42318;
+  --status-danger-bg: #FDE8E8;
+  --status-danger-border: #F5BDBD;
+
+  --status-info-text: #1E5F8A;
+  --status-info-bg: #E0F0FB;
+  --status-info-border: #B8D9F0;
+
+  /* Elevation & Shape */
+  --shadow-window: 0 10px 30px rgba(43, 52, 64, 0.08);
+  --shadow-card: 0 4px 14px rgba(43, 52, 64, 0.05);
+  --shadow-modal: 0 18px 44px rgba(43, 52, 64, 0.16);
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Typography & Sizing */
+  --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Cascadia Code", Consolas, "Courier New", monospace;
+  --sidebar-width: 248px;
+  --header-height: 64px;
+  --transition: 0.16s ease;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background-color: var(--bg-app);
+  -webkit-font-smoothing: antialiased;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+}
+
+.text-muted {
+  color: var(--text-secondary);
+}
+
+.hidden {
+  display: none !important;
+}

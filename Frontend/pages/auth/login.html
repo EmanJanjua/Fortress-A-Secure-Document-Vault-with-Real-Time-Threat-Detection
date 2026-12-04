@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In — Fortress Vault</title>
+  <link rel="stylesheet" href="../../css/reset.css" />
+  <link rel="stylesheet" href="../../css/theme.css" />
+  <link rel="stylesheet" href="../../css/components.css" />
+  <link rel="stylesheet" href="../../css/forms.css" />
+  <link rel="stylesheet" href="../../css/pages/auth.css" />
+</head>
+<body data-auth-page="login">
+  <div class="auth-viewport">
+    <div class="auth-window">
+      <div class="auth-window-bar">
+        <div class="window-dots">
+          <span class="window-dot red"></span>
+          <span class="window-dot amber"></span>
+          <span class="window-dot green"></span>
+        </div>
+        <span>Fortress — Authentication</span>
+        <span class="demo-chip">2FA Flow</span>
+      </div>
+      <div class="auth-window-body">
+        <div class="auth-header-row">
+          <a href="../../index.html" class="btn-back-circle" id="auth-back-btn" title="Back to Welcome" aria-label="Back"></a>
+          <h1 class="auth-title">Sign In</h1>
+        </div>
+
+        <div id="login-alert" class="alert alert-danger hidden"></div>
+
+        <form id="login-form" class="auth-frost-card" novalidate>
+          <div class="form-group">
+            <label class="form-label" for="login-demo-preset">Demo Account Preset (Prototype Helper)</label>
+            <select id="login-demo-preset" class="form-select">
+              <option value="">-- Choose a demo user or type below --</option>
+              <option value="admin@fortress.local|Admin@Fortress2026!">Super User (admin@fortress.local)</option>
+              <option value="secadmin@fortress.local|SecAdmin@2026!">Security Admin (secadmin@fortress.local)</option>
+              <option value="vaultmgr@fortress.local|VaultMgr@2026!">Vault Manager (vaultmgr@fortress.local)</option>
+              <option value="member@fortress.local|Member@2026!">Member (member@fortress.local)</option>
+              <option value="guest@fortress.local|Guest@2026!">Guest (guest@fortress.local)</option>
+              <option value="auditor@fortress.local|Auditor@2026!">Auditor (auditor@fortress.local)</option>
+              <option value="bilal.suspect@fortress.local|Member@2026!">Locked Account Demo (bilal.suspect@fortress.local)</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="login-email">Email Address</label>
+            <input id="login-email" type="email" class="form-control" placeholder="name@fortress.local" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="login-password">Password</label>
+            <div class="input-with-action">
+              <input id="login-password" type="password" class="form-control" placeholder="Enter your password" required />
+              <button type="button" class="input-eye-btn" data-toggle-password="login-password" aria-label="Toggle password visibility"></button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="login-device">Device Name</label>
+            <input id="login-device" type="text" class="form-control" value="Desktop-Browser-Win11" />
+          </div>
+
+          <div class="form-actions-center">
+            <button type="submit" class="btn btn-primary" id="login-submit-btn">Continue to OTP Verification</button>
+            <a href="../../index.html" class="btn-link-cancel">Cancel</a>
+          </div>
+        </form>
+
+        <div class="auth-links-row">
+          <a href="./password-reset.html">Forgot Password?</a>
+          <a href="./register.html">Create Member Account</a>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="../../js/modules/auth-pages.js"></script>
+</body>
+</html>
