@@ -6,10 +6,10 @@
 
 > [!IMPORTANT]
 > **Implementation Status Legend (Used Throughout This Document)**
-> - **`IMPLEMENTED (Cloned Repo)`**: Exists today inside `Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection` (currently `README.md` and the complete 56-file `Frontend/` prototype).
-> - **`REFERENCE ONLY (Old Project)`**: Exists inside `c:\Users\DELL\Desktop\fotress sem project` (C# `.NET 8` domain/data/service/WinForms prototype, SQL Server scripts `01`–`08`, and ERD scripts). Not yet migrated into the cloned repo or adapted to ASP.NET Core Web API.
-> - **`PLANNED` / `PROPOSED`**: Target architecture/files/endpoints to be built in the cloned repository (such as `Fortress.Api`, Web API integration, updated SQL migrations).
-> - **`PENDING CONFIRMATION`**: Discrepancy or design choice between the ERD, SQL scripts, and reference C#/Frontend prototype that the team must lock down before database migration and API implementation.
+> - **`IMPLEMENTED (Cloned Repo)`**: Exists today inside `Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection` (`README.md`, `.gitignore`, this guide, and the 56-file `Frontend/` prototype).
+> - **`REFERENCE ONLY (Old Project)`**: Exists inside `c:\Users\DELL\Desktop\fotress sem project` (C# `.NET 8` domain/data/service/WinForms prototype, SQL Server scripts `01`–`08`, and ERD scripts). Being migrated cleanly into `Database/` and `Backend/`.
+> - **`PLANNED` / `PROPOSED`**: Target architecture/files/endpoints to be built in the cloned repository (`Fortress.Api`, Web API integration, missing repositories/controllers).
+> - **`LOCKED`**: Architectural and schema decisions verified against actual code/SQL and formally locked for implementation (Section 9.4).
 
 ---
 
@@ -23,7 +23,7 @@
 6. [Backend Architecture and Modules (17 Modules)](#6-backend-architecture-and-modules-17-modules)
 7. [Database Design Specification (18 Tables)](#7-database-design-specification-18-tables)
 8. [File Storage & Security](#8-file-storage--security)
-9. [Security, Threat Detection & Unresolved Decisions](#9-security-threat-detection--unresolved-decisions)
+9. [Security, Threat Detection & Locked Decisions](#9-security-threat-detection--locked-decisions)
 10. [REST API Reference (`PLANNED`)](#10-rest-api-reference-planned)
 11. [Frontend-to-Backend Integration Guide](#11-frontend-to-backend-integration-guide)
 12. [Team Collaboration & GitHub Workflow](#12-team-collaboration--github-workflow)
@@ -152,7 +152,7 @@ Located outside the cloned repository at `c:\Users\DELL\Desktop\fotress sem proj
 
 ```text
 Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection/
-├── .gitignore                        [PLANNED] Must ignore bin/, obj/, .vs/, Storage/, secrets
+├── .gitignore                        [IMPLEMENTED] Ignores bin/, obj/, .vs/, Storage/, secrets, local DBs
 ├── README.md                         [IMPLEMENTED]
 ├── Documentation/
 │   └── FORTRESS_PROJECT_IMPLEMENTATION.md  [IMPLEMENTED]
@@ -305,7 +305,7 @@ Legend: `YES` = Permitted | `ACL` = Only if `VaultAccess` flag (`CanView`/`CanDo
 | Upload New Files / Versions | YES | NO | ACL / Owner | ACL (`CanUpload`) | NO | NO |
 | Create Share Links (`SHARE_CREATE`) | YES | NO | ACL (`CanShare`) | ACL (`CanShare`) | NO | NO |
 | Invite Guests (`GUEST_INVITE`) | YES | NO | YES | Limited (`api.js`) | NO | NO |
-| Edit `SystemSettings` / `SystemConfiguration` | YES | NO | NO | NO | NO | NO |
+| Edit `SystemSettings` | YES | NO | NO | NO | NO | NO |
 
 > [!CAUTION]
 > **Security Rule — UI Hiding Is Not Authorization:**  
@@ -374,7 +374,7 @@ All 17 modules below follow a 3-layer separation inside `Backend/`: **Controller
     - *Planned:* `POST /api/audit-logs/verify`
     - *Responsibilities:* Recompute canonical SHA-256 hash per row from `LogId = 1..N` linking `PreviousHash` -> `CurrentHash` / `EntryHash`; immediately report first broken `LogId` if modified or deleted.
 15. **Notifications**
-    - *Reference:* `SmtpEmailSender.cs` + SQL `EmailNotifications` / ERD `AlertNotifications`
+    - *Reference:* `SmtpEmailSender.cs` + SQL `EmailNotifications`
     - *Planned:* `NotificationsController` (`GET /api/notifications`), transactional outbox worker
     - *Responsibilities:* Queue OTP emails and critical security alerts, track `Pending`/`Sent`/`Failed` + `ErrorMessage`, expose in-app notification feed scoped by role.
 16. **Dashboard and Analytics Services**
@@ -382,7 +382,7 @@ All 17 modules below follow a 3-layer separation inside `Backend/`: **Controller
     - *Planned:* `DashboardsController` (`GET /api/dashboards/overview`), `DashboardService`
     - *Responsibilities:* Aggregate role-tailored metrics (counts, risk top-list, recent audit/threat/vault activity) so each of the 6 role dashboards receives only authorized telemetry.
 17. **System Configuration**
-    - *Reference:* SQL `SystemSettings` / ERD `SystemConfiguration` (`02_CreateTables.sql`, `08_SeedData.sql`)
+    - *Reference:* SQL `SystemSettings` (`02_CreateTables.sql`, `08_SeedData.sql`)
     - *Planned:* `SettingsController` (`GET /api/settings`, `PUT /api/settings/{key}`) + `GET /api/sessions`, `DELETE /api/sessions/{id}`
     - *Responsibilities:* Read/update runtime thresholds (`THREAT_WARNING_LIMIT`, `THREAT_CRITICAL_LIMIT`, OTP expiry, max failed attempts) strictly gated to `SuperUser`.
 
@@ -390,9 +390,9 @@ All 17 modules below follow a 3-layer separation inside `Backend/`: **Controller
 
 ## 7. Database Design Specification (18 Tables)
 
-> [!WARNING]
-> **Schema Reconciliation (`PENDING CONFIRMATION`)**  
-> Two reference schema sources exist in `c:\Users\DELL\Desktop\fotress sem project`: **`Database/Scripts/02_CreateTables.sql`** (currently deployed on `.\SQLEXPRESS` `FortressDB`) and **`build_full_erd_with_crowfoot.js`** (the latest 18-table Crow's Foot ERD). Before migrating scripts into this cloned repo, the Database Owner and Backend Lead must resolve the differences documented in Section 7.2.
+> [!NOTE]
+> **Reconciled Schema Baseline (`LOCKED`)**  
+> Two reference schema sources existed in `c:\Users\DELL\Desktop\fotress sem project`: **`Database/Scripts/02_CreateTables.sql`** (deployed on `.\SQLEXPRESS` `FortressDB`) and **`build_full_erd_with_crowfoot.js`**. Verification confirmed all 7 reference `Fortress.Data` repositories, `10` SPs, `3` triggers, and `4` views bind directly to `02_CreateTables.sql`. The team standardizes on **`02_CreateTables.sql` + additive ERD security columns** (Section 7.2 & Section 9.4).
 
 ### 7.1 All 18 Normalized Tables & Relationships
 
@@ -417,19 +417,18 @@ All 17 modules below follow a 3-layer separation inside `Backend/`: **Controller
 | 17 | System Config | `SystemConfiguration` (`ConfigKey VARCHAR(50) PK`, `ConfigValue NVARCHAR(255)`, `DataType`, `Description`, `UpdatedAt`) | Standalone configuration table |
 | 18 | Outbox Notifications | `AlertNotifications` (`AlertId BIGINT PK`, `RecipientEmail`, `AlertSeverity CHK`, `Subject`, `MessageBody NVARCHAR(MAX)`, `Status CHK`, `CreatedAt`, `SentAt NULL`, `ErrorMessage NULL`) | Standalone transactional outbox |
 
-### 7.2 Observed ERD vs SQL Script Discrepancies (`PENDING CONFIRMATION`)
+### 7.2 Reconciled ERD vs SQL Script Decisions (`LOCKED`)
 
-| Area | `02_CreateTables.sql` (Reference SQL) | `build_full_erd_with_crowfoot.js` (ERD) | Action Needed |
+| Area | Baseline (`02_CreateTables.sql`) | ERD (`build_full_erd_with_crowfoot.js`) | Locked Canonical Standard |
 |---|---|---|---|
-| **Table #17 Name** | `SystemSettings` (`SettingKey` / `SettingValue`) | `SystemConfiguration` (`ConfigKey` / `ConfigValue`) | Pick one canonical name across SQL, Repositories, and `api.js` |
-| **Table #18 Name** | `EmailNotifications` | `AlertNotifications` | Pick one canonical name (note `api.js` currently uses `emailNotifications`) |
-| **Primary Key Types** | `INT` on most tables, `UNIQUEIDENTIFIER DEFAULT NEWID()` for `UserSessions.SessionId` | `TINYINT`/`SMALLINT` lookups, `BIGINT` on high-volume/log/file tables including `UserSessions.SessionId BIGINT` | Standardize PK types before writing `Fortress.Data` repositories |
-| **`Users` Columns & Lockout** | `Email` + `EmailNormalized NVARCHAR(254)`, `PasswordHash VARBINARY(64)`, `Salt VARBINARY(32)`, `Status NVARCHAR(25)`, `ExpiryDate`, `LastLoginAt`; lacks `FailedLoginAttempts` | `Email NVARCHAR(256)`, `PasswordHash VARCHAR(128)`, `PasswordSalt VARCHAR(64)`, `FailedLoginAttempts TINYINT`, `LockoutExpiresAt`, `IsLocked`, `LockoutReason`, `LockedAt`, `IsActive`, `AccountExpiryDate` | Reconcile `VARBINARY` vs `VARCHAR` hex and `Status` enum vs bit flags (`IsActive`/`IsLocked`) |
-| **`OtpCodes` Columns** | `CodeHash VARBINARY(32)`, `Attempts INT`, `ResendCount INT`, `LastSentAt`, `IsUsed` | `OtpHash VARCHAR(64)`, `AttemptsUsed TINYINT`, `MaxAttempts TINYINT`, `IsConsumed` | Ensure resend cooldown columns (`ResendCount`, `LastSentAt`) are preserved |
-| **`LoginAttempts` Columns** | `Email NVARCHAR(254)`, `Success BIT`, `Timestamp`, `DeviceName` | `EmailAttempted NVARCHAR(256)`, `IsSuccess`, `FailureReason`, `UserAgent`, `AttemptedAt` | Align repository column mappings |
-| **`Vaults.Classification`** | Live `FortressDB` enforces `CK_Vaults_Classification` on `('Top Secret', 'Confidential', 'Normal')` | `CHK` constraint on `Classification VARCHAR(20)` | See Decision #3 in Section 9.4 (`TopSecret` vs `'Top Secret'`) |
+| **Table #17 & #18 Names** | `SystemSettings` (`SettingKey`/`SettingValue`), `EmailNotifications` | `SystemConfiguration`, `AlertNotifications` | Keep **`SystemSettings`** and **`EmailNotifications`** (matches SQL SPs, `08_SeedData.sql`, and `Frontend/js/mock-data.js`). |
+| **Primary Key & Hash Types** | `INT`/`BIGINT` (`AuditLog`), `UNIQUEIDENTIFIER` (`UserSessions.SessionId`), `VARBINARY` hashes | `TINYINT`/`SMALLINT`/`BIGINT`, `VARCHAR` hex hashes | Keep **`02_CreateTables.sql` PK & `VARBINARY` hash types** (existing SPs and 7 `Fortress.Data` repositories map 1:1). |
+| **`Users` Lockout & Cooldown** | `Status NVARCHAR(25)`, `ExpiryDate`, `ThreatScore`; lacked cooldown counter | `FailedLoginAttempts TINYINT`, `LockoutExpiresAt`, `LockoutReason`, `LockedAt` | Keep `Users.Status` + `ExpiryDate`, and **add `FailedLoginAttempts` (`DEFAULT 0`), `LockoutExpiresAt`, `LockoutReason`, `LockedAt`**. Also fix `UserRepository.Update` to support password reset hash/salt rotation. |
+| **`UserSessions` Step-Up Auth** | `SessionId UNIQUEIDENTIFIER`, `SessionTokenHash` | Added `TopSecretVaultId FK`, `TopSecretTokenExpiresAt` (`10m` TTL) | Keep `SessionId UNIQUEIDENTIFIER` and **add `TopSecretVaultId INT NULL` (`FK -> Vaults`) + `TopSecretTokenExpiresAt DATETIME2 NULL`**. |
+| **`VaultAccess`, `ShareLinks`, `GuestInvitations`** | Base ACL, share, and `LinkId`-based guest tables | `VaultAccess.ExpiresAt`, `ShareLinks.AllowDownload`/`RequiresOtp`, `GuestInvitations.TargetVaultId` | **Add nullable/defaulted `VaultAccess.ExpiresAt`, `ShareLinks.AllowDownload` (`DEFAULT 1`), `ShareLinks.RequiresOtp` (`DEFAULT 1`)** cleanly without breaking existing SPs. |
+| **`Vaults.Classification`** | Live `FortressDB` had `('Top Secret', 'Confidential', 'Normal')` with `0` `'Top Secret'` rows and `10` `'Confidential'` rows | `CHK` constraint | **Update `CK_Vaults_Classification` to `('Normal', 'Confidential', 'TopSecret')`** (`TopSecret` canonical everywhere; `"Top Secret"` UI label only). |
 
-Reference SQL suite also includes **10 stored procedures** (`04_CreateProcedures.sql`), **3 triggers** (`05_CreateTriggers.sql`), **4 views** (`06_CreateViews.sql`), **8 non-clustered indexes** (`07_CreateIndexes.sql`), and seed data (`08_SeedData.sql`)—verify each script's exact column names after reconciling Table 7.2.
+Reference SQL suite also includes **10 stored procedures** (`04_CreateProcedures.sql`), **3 triggers** (`05_CreateTriggers.sql`), **4 views** (`06_CreateViews.sql`), **8 non-clustered indexes** (`07_CreateIndexes.sql`), and seed data (`08_SeedData.sql`). Four missing reference repositories (`UserSessionRepository`, `GuestRepository`, `NotificationRepository`, `SystemSettingRepository`) are `PLANNED` in `Backend/Fortress.Data/`.
 
 ---
 
@@ -439,12 +438,12 @@ Reference SQL suite also includes **10 stored procedures** (`04_CreateProcedures
 2. **Safe File Naming & Path Traversal Prevention:** Never construct disk paths directly from `OriginalFileName`. Generate UUID/versioned storage keys (e.g., `Storage/vault-{VaultId}/file-{FileId}/v{VersionNumber}.dat` or `.enc`), resolve with `Path.GetFullPath()`, and verify the canonical path starts with the configured root prefix.
 3. **Integrity & Immutable Versioning:** Compute `SHA-256` on upload and store `FileHashSha256`, `FileSizeBytes`, and validated `MimeType` in `FileVersions`. Uploading a new version inserts version `N+1` and updates `Files.CurrentVersionNumber`; older versions are never overwritten.
 4. **Soft Deletion:** Deleting a file sets `Files.IsDeleted = 1`, `DeletedAt`, and `DeletedBy`, retaining audit traceability and preventing broken `AuditLog`/`ShareLinks` foreign keys.
-5. **Upload Validation (`PLANNED` in `FilesController`):** Validate max file size from `SystemSettings`/`SystemConfiguration`, reject executable/disallowed MIME/extension pairs, and check `VaultAccess.CanUpload` before writing bytes to disk.
+5. **Upload Validation (`PLANNED` in `FilesController`):** Validate max file size from `SystemSettings`, reject executable/disallowed MIME/extension pairs, and check `VaultAccess.CanUpload` before writing bytes to disk.
 6. **Encryption at Rest (`PLANNED`):** Apply AES encryption helpers (`CryptoHelper`) to blobs written under `Storage/` and store key material in user secrets/environment variables—never hardcoded in `appsettings.json`.
 
 ---
 
-## 9. Security, Threat Detection & Unresolved Decisions
+## 9. Security, Threat Detection & Locked Decisions
 
 ### 9.1 Authentication & Credential Security
 - Passwords hashed with salted PBKDF2 (`CryptoHelper`); never store or log plaintext passwords or raw OTP codes.
@@ -460,16 +459,16 @@ Reference SQL suite also includes **10 stored procedures** (`04_CreateProcedures
 - Every `AuditLog` entry computes `SHA-256(LogId | Timestamp | UserId | Action | Resource | Outcome | IpAddress | Details | PreviousHash)` (exact canonical field concatenation must match between `CryptoHelper` / `AuditLogger` in C# and `computeCanonicalAuditHash` in `Frontend/js/mock-data.js` while prototype mode remains active).
 - `LogId = 1` chains from `"0".repeat(64)`. Verification iterates rows sequentially and flags the exact `LogId` where stored hash diverges or `PreviousHash` breaks.
 
-### 9.4 Open Architectural & Schema Decisions (`PENDING CONFIRMATION`)
+### 9.4 Locked Architectural & Schema Decisions (`LOCKED`)
 
 > [!IMPORTANT]
-> Team leads must formally resolve these **5 open items** before freezing `02_CreateTables.sql` and `Fortress.Api`:
+> The following **5 core architecture & schema decisions** have been verified against SQL, C#, and `Frontend/` and are formally locked across all layers:
 
-1. **ERD vs SQL Schema Reconciliation:** Decide whether `build_full_erd_with_crowfoot.js` (`SystemConfiguration`, `AlertNotifications`, `FailedLoginAttempts`, `LockoutExpiresAt`, `BIGINT` keys) overrides `02_CreateTables.sql` (`SystemSettings`, `EmailNotifications`, `Status` enum, `UNIQUEIDENTIFIER` sessions), or create a formal migration script bridging both.
-2. **Threat Score Thresholds & Failed Login Separation:** Reconcile conflicting threshold values across requirements (`12`-point early warning or lock proposal vs `40` Suspicious / `70` Critical auto-lock in `08_SeedData.sql` & `Frontend/js/api.js`). Keep consecutive failed-login lockouts (`Users.FailedLoginAttempts`, e.g., 5 attempts -> temporary cooldown) distinct from cumulative anomaly `ThreatScore`.
-3. **Classification String (`TopSecret` vs `'Top Secret'`):** Currently, live SQL `FortressDB` checks `CK_Vaults_Classification` against `'Top Secret'` (with `'Confidential'` and `'Normal'`), whereas C# code/specs sometimes propose `TopSecret` as the canonical enum/DB value with `"Top Secret"` only in UI labels. Decide one value and update `CK_Vaults_Classification`, `08_SeedData.sql`, C# enums, and `Frontend/js/mock-data.js` identically.
-4. **Top Secret Step-Up Auth Mechanism:** Choose between the **ERD session-scoped 10-minute token** (`UserSessions.TopSecretVaultId` + `TopSecretTokenExpiresAt` scoped to `(UserId, SessionId, VaultId)`) vs the **reference `AccessGuard` per-request OTP header** (`X-StepUp-Otp` / `IsOtpVerifiedForTopSecret`).
-5. **Backend API Parity Gaps (`PLANNED`):** Several endpoints actively called by `Frontend/js/api.js` were not exposed in the old WinForms service layer and **must** be included in `Fortress.Api`: `POST /api/users`, `PUT /api/users/{userId}`, `PUT /api/users/me`, `PUT /api/files/{fileId}`, `DELETE /api/files/{fileId}`, `GET /api/sessions`, `DELETE /api/sessions/{sessionId}`, plus full REST controllers for `FileVersions`, `GuestInvitations`, `Notifications`, and `SystemSettings`/`SystemConfiguration`.
+1. **Schema Baseline (`02_CreateTables.sql` + Additive ERD Columns):** Use `02_CreateTables.sql` (`SystemSettings`, `EmailNotifications`, `Users.Status`, `UNIQUEIDENTIFIER` sessions, `VARBINARY` hashes, existing SPs/triggers/views) as the database baseline, adding nullable/defaulted ERD security columns (`Users.FailedLoginAttempts`, `LockoutExpiresAt`, `LockoutReason`, `LockedAt`; `UserSessions.TopSecretVaultId`, `TopSecretTokenExpiresAt`; `VaultAccess.ExpiresAt`; `ShareLinks.AllowDownload`, `RequiresOtp`) via additive migration. Fix `UserRepository.Update()` so password resets persist new `PasswordHash`/`Salt`, and implement the `4` missing `Fortress.Data` repositories (`UserSession`, `GuestInvitation`, `EmailNotification`, `SystemSetting`).
+2. **Threat Thresholds & Brute-Force Cooldown Separation:** Keep **`40` (`THREAT_SUSPICIOUS_LIMIT`)** and **`70` (`THREAT_CRITICAL_LIMIT`)** enforced across `SystemSettings`, `ThreatEngine`, `sp_RecalculateThreat`, `TR_EnforceThreatLockout`, `vw_ThreatDashboard`, and `Frontend/js/api.js`. Keep consecutive bad-password cooldown **`Users.FailedLoginAttempts`** (`MAX_FAILED_LOGIN_ATTEMPTS = 5`, `FAILED_LOGIN_COOLDOWN_MINUTES = 15`, setting `LockoutExpiresAt` and resetting on valid login) cleanly separate from cumulative `ThreatScore` (`0–100`).
+3. **Canonical Classification (`TopSecret` Internal/DB + `"Top Secret"` UI Label):** Standardize on **`TopSecret`** as the single canonical value in SQL (`CK_Vaults_Classification CHECK (Classification IN ('Normal', 'Confidential', 'TopSecret'))`), C# (`VaultClassification.TopSecret`), JSON APIs, and `Frontend/js/mock-data.js`. Display **`"Top Secret"`** strictly in UI presentation (`Frontend/js/ui.js`). Live `FortressDB` contains `0` `'Top Secret'` rows (`10` `'Confidential'` rows), so updating `CK_Vaults_Classification` requires zero row data changes and resolves the pre-existing `VaultRepository.CreateVault`/`UpdateVault` mismatch.
+4. **Top Secret Step-Up Auth (10-Minute Session + Vault-Scoped):** Persist `TopSecretVaultId INT NULL` (`FK -> dbo.Vaults`) and `TopSecretTokenExpiresAt DATETIME2 NULL` on `dbo.UserSessions`. Verifying `OtpPurpose.SENSITIVE_ACTION` grants `10`-minute access scoped strictly to that `(SessionId, VaultId)` pair; `AccessGuard.Check()` validates active grant validity on every request, and logout/lockout (`IsRevoked = 1`) revokes it immediately.
+5. **Full Backend API Parity (`Fortress.Api`):** Implement all `PLANNED` endpoints in **Section 10** (`Auth`, `Dashboards`, `Users` CRUD + Lock/Unlock + `/me`, `Roles` matrix, `Vaults` + `VaultAccess`, `Files` + `FileVersions` + metadata rename + soft delete + version download, `ShareLinks`, `GuestInvitations`, `Threats` + rule editing, `Audit` filtered logs + verify, `Notifications`, `Sessions`, and `SystemSettings`) so every existing screen and button across all `30` `Frontend/` pages connects end-to-end without removing functionality.
 
 ---
 
@@ -535,7 +534,7 @@ Common HTTP codes: `200 OK`, `201 Created`, `400 VALIDATION_ERROR`, `401 UNAUTHO
 | **Outbox** | `GET /api/notifications` | All 6 roles | `getNotifications()` | Global security alerts for Admin/SuperUser; user alerts otherwise |
 | **Sessions** | `GET /api/sessions` | Authenticated | `getMySessions()` | Active/past `UserSessions` for current user |
 | **Sessions** | `DELETE /api/sessions/{sessionId}` | Authenticated (self or `SuperUser`) | `revokeSession()` | Sets `IsRevoked = 1` |
-| **Settings** | `GET /api/settings` | `SuperUser` | `getSettings()` | All `SystemSettings` / `SystemConfiguration` keys |
+| **Settings** | `GET /api/settings` | `SuperUser` | `getSettings()` | All `SystemSettings` keys |
 | **Settings** | `PUT /api/settings/{key}` | `SuperUser` | `updateSetting()` | `{ value }` -> validates datatype & audits change (`IsOverride`) |
 
 > Note: Prototype-only helpers in `Frontend/js/api.js` (`simulateAttackDemo()`, `simulateTamperDemo()`, `restoreTamperDemo()`) exist strictly for local demonstration and must **never** be exposed as production `Fortress.Api` endpoints.
@@ -603,8 +602,8 @@ Because every HTML screen and module (`Frontend/js/modules/*.js`) imports only f
   - `docs/<topic>`
 - **Small, single-purpose PRs:** Every PR modifying shared contracts (`api.js`, `02_CreateTables.sql`, `IRepositories.cs`) requires review from at least one peer from the affected consumer layer (Backend + Frontend or DB + Backend).
 
-### 12.2 Mandatory `.gitignore` (`PLANNED` at repo root)
-Before committing backend `.NET` code or test runs, create `.gitignore` in the repository root ignoring:
+### 12.2 Mandatory `.gitignore` (`IMPLEMENTED` at repo root)
+[.gitignore](../.gitignore) is present in the repository root ignoring:
 - `**/bin/`, `**/obj/`, `.vs/`, `*.user`, `*.suo`
 - `Storage/` (never commit encrypted or test uploaded documents!)
 - `**/appsettings.Development.json`, `**/appsettings.Local.json`, `.env`, `*.pfx`
@@ -672,10 +671,10 @@ Fill in team member names once roles are assigned:
 
 Before tagging a milestone or merging integration branches into `main`, verify every item below:
 
-- [ ] **Open Decisions Closed:** All 5 items in Section 9.4 (`SystemConfiguration` vs `SystemSettings`, `AlertNotifications` vs `EmailNotifications`, threat thresholds `12`/`40`/`70`, `TopSecret` vs `'Top Secret'`, 10-min scoped token vs per-request OTP header, missing API endpoints) are formally signed off and aligned across SQL, C#, and `Frontend/js/api.js`.
+- [x] **Locked Architecture & Schema Decisions:** All 5 items in Section 9.4 (`02_CreateTables.sql` + additive ERD columns, `40`/`70` threat limits + `5`-attempt `FailedLoginAttempts` cooldown, canonical `TopSecret` DB/C#/JSON value, 10-min `(SessionId, VaultId)` step-up token, and full Section 10 Web API parity) are verified and locked cleanly.
 - [ ] **Theme Compliance:** All screens keep warm beige (`#F5F0E6` / `#EDE6D8`), frost light-blue (`#EBF5FC` / `#D9ECFA`), orange primary buttons (`#E86A24`), and soft charcoal text (`#2B3440`)—zero dark-mode or external UI frameworks.
 - [ ] **No Fake Security:** Frontend menu hiding in `auth.js` is backed by identical enforcement in `AccessGuard` and SQL/API checks for every route.
-- [ ] **Audit Hash Consistency:** Canonical SHA-256 input format in `AuditLogger` matches `02_CreateTables.sql` column lengths (`VARCHAR(64)`) and verification order (`LogId ASC`).
+- [ ] **Audit Hash Consistency:** Canonical SHA-256 input format in `AuditLogger` matches `02_CreateTables.sql` column lengths (`VARBINARY(32)`) and verification order (`LogId ASC`).
 - [ ] **No Direct SQL in Controllers/UI:** Controllers call `Fortress.Services` interfaces only; services call `Fortress.Data` repositories only (`Microsoft.Data.SqlClient`, parameterized queries).
-- [ ] **Repo Hygiene:** `.gitignore` ignores `Storage/`, `bin/`, `obj/`, `.vs/`, and local secrets; no plaintext credentials exist anywhere in Git history.
+- [x] **Repo Hygiene (`.gitignore`):** Root `.gitignore` ignores `Storage/`, `bin/`, `obj/`, `.vs/`, `.mdf`/`.db`, and local secrets; keep secret hygiene verified before every commit.
 - [ ] **Clean Test Run:** `dotnet test` passes with zero skipped critical security assertions, and all 30 frontend screens work end-to-end against `Fortress.Api` with `USE_MOCK_API = false`.

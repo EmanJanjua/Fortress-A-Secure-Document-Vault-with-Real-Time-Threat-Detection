@@ -1,0 +1,45 @@
+# .NET / Visual Studio / Rider / VS Code build & IDE artifacts
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vscode/settings.json
+.idea/
+
+# Test results & coverage
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+
+# Fortress local encrypted document storage (NEVER commit vault files)
+Storage/
+storage/
+
+# Secrets, local configuration & certificates
+**/appsettings.Development.json
+**/appsettings.Local.json
+secrets.json
+.env
+.env.*
+*.pfx
+*.pem
+*.key
+
+# Local database files
+*.mdf
+*.ldf
+*.ndf
+*.db
+*.sqlite
+*.sqlite3
+
+# Node / OS temp files
+node_modules/
+npm-debug.log*
+.DS_Store
+Thumbs.db
+desktop.ini
