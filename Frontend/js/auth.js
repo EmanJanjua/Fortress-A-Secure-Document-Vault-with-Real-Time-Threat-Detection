@@ -3,20 +3,39 @@ import { navigateTo, getRoleDashboardPath } from "./router.js";
 
 const SESSION_TOKEN_KEY = "fortress_proto_token";
 const SESSION_USER_ID_KEY = "fortress_proto_user_id";
+const SESSION_USER_OBJ_KEY = "fortress_proto_user_obj";
 const PENDING_AUTH_KEY = "fortress_proto_pending_auth";
+
+const ROLE_NAMES = {
+  1: "Super User",
+  2: "Security Admin",
+  3: "Vault Manager",
+  4: "Member",
+  5: "Guest",
+  6: "Auditor"
+};
 
 export function getSessionToken() {
   return sessionStorage.getItem(SESSION_TOKEN_KEY);
 }
 
-export function setActiveSession(sessionToken, userId) {
+export function setActiveSession(sessionToken, userId, userObj = null) {
   sessionStorage.setItem(SESSION_TOKEN_KEY, sessionToken);
   sessionStorage.setItem(SESSION_USER_ID_KEY, String(userId));
+  if (userObj) {
+    sessionStorage.setItem(SESSION_USER_OBJ_KEY, JSON.stringify({
+      ...userObj,
+      roleName: userObj.roleName || ROLE_NAMES[userObj.roleId] || "Member"
+    }));
+  } else {
+    sessionStorage.removeItem(SESSION_USER_OBJ_KEY);
+  }
 }
 
 export function clearSession() {
   sessionStorage.removeItem(SESSION_TOKEN_KEY);
   sessionStorage.removeItem(SESSION_USER_ID_KEY);
+  sessionStorage.removeItem(SESSION_USER_OBJ_KEY);
 }
 
 export function setPendingAuth(payload) {
@@ -37,6 +56,21 @@ export function getCurrentUser() {
   const token = getSessionToken();
   const userId = Number(sessionStorage.getItem(SESSION_USER_ID_KEY));
   if (!token || !userId) return null;
+
+  const storedUserRaw = sessionStorage.getItem(SESSION_USER_OBJ_KEY);
+  if (storedUserRaw) {
+    try {
+      const liveUser = JSON.parse(storedUserRaw);
+      if (!liveUser || liveUser.status === "Locked" || liveUser.status === "Disabled" || liveUser.status === "Frozen") {
+        return null;
+      }
+      return {
+        ...liveUser,
+        roleName: liveUser.roleName || ROLE_NAMES[liveUser.roleId] || "Member",
+        permissions: liveUser.permissions || []
+      };
+    } catch { /* fall back to local mock db below */ }
+  }
 
   const db = getDb();
   const user = db.users.find(u => u.userId === userId);

@@ -87,8 +87,10 @@ public interface IThreatRepository
     void InsertEvent(ThreatEvent threatEvent);
     ThreatRule? GetRule(string eventType);
     IReadOnlyList<ThreatRule> GetAllRules();
+    IReadOnlyList<ThreatEvent> GetRecentAllEvents(int count = 100);
     IReadOnlyList<ThreatEvent> GetRecentEvents(int userId, TimeSpan window);
     int GetUserRecentEventCount(int userId, string eventType, TimeSpan window);
+    void UpdateRule(string eventType, int points, bool isEnabled);
 }
 
 public interface IAuditRepository

@@ -231,11 +231,11 @@ function openUploadModal(vaultId, existingFileId, onDone) {
             return;
           }
           if (isVersion) {
-            await api.uploadFileVersion(existingFileId, { fileName, sizeBytes });
-            showToast("New file version uploaded & hashed (Demo).", "success");
+            await api.uploadFileVersion(existingFileId, { fileName, sizeBytes, rawFile: chosenFile });
+            showToast("New file version uploaded & hashed.", "success");
           } else {
-            await api.uploadFile(vaultId, { fileName, sizeBytes, contentType: chosenFile?.type || "application/pdf" });
-            showToast(`Uploaded "${fileName}" with SHA-256 verification (Demo).`, "success");
+            await api.uploadFile(vaultId, { fileName, sizeBytes, contentType: chosenFile?.type || "application/pdf", rawFile: chosenFile });
+            showToast(`Uploaded "${fileName}" with SHA-256 verification.`, "success");
           }
           closeModal();
           await onDone();

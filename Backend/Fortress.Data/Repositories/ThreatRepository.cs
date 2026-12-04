@@ -42,6 +42,29 @@ public class ThreatRepository : BaseRepository, IThreatRepository
         return ExecuteReader(sql, MapRule);
     }
 
+    public IReadOnlyList<ThreatEvent> GetRecentAllEvents(int count = 100)
+    {
+        string sql = $"SELECT TOP ({count}) * FROM dbo.ThreatEvents ORDER BY CreatedAt DESC;";
+        return ExecuteReader(sql, MapEvent);
+    }
+
+    public void UpdateRule(string eventType, int points, bool isEnabled)
+    {
+        const string sql = @"
+            UPDATE dbo.ThreatRules
+            SET Points = @Points,
+                IsEnabled = @IsEnabled,
+                UpdatedAt = SYSUTCDATETIME()
+            WHERE EventType = @EventType;";
+        var p = new[]
+        {
+            new SqlParameter("@EventType", SqlDbType.NVarChar, 60) { Value = eventType },
+            new SqlParameter("@Points", SqlDbType.Int) { Value = points },
+            new SqlParameter("@IsEnabled", SqlDbType.Bit) { Value = isEnabled }
+        };
+        ExecuteNonQuery(sql, p);
+    }
+
     public IReadOnlyList<ThreatEvent> GetRecentEvents(int userId, TimeSpan window)
     {
         const string sql = @"

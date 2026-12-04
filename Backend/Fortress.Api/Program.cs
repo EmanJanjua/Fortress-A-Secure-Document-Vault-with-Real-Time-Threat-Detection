@@ -1,4 +1,5 @@
 using Fortress.Api.Middleware;
+using Fortress.Api.Services;
 using Fortress.Core.Interfaces;
 using Fortress.Data.Connection;
 using Fortress.Data.Repositories;
@@ -66,6 +67,7 @@ builder.Services.AddScoped<DashboardService>();
 builder.Services.AddScoped<VaultService>();
 builder.Services.AddScoped<ShareService>();
 builder.Services.AddScoped<GuestService>();
+builder.Services.AddHostedService<ThreatDecayHostedService>();
 builder.Services.AddScoped<FileService>(sp =>
 {
     var env = sp.GetRequiredService<IWebHostEnvironment>();

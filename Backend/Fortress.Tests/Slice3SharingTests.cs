@@ -171,8 +171,10 @@ public class Slice3SharingTests
         public void InsertEvent(ThreatEvent threatEvent) { }
         public ThreatRule? GetRule(string eventType) => new() { EventType = eventType, Points = 5, IsEnabled = true };
         public IReadOnlyList<ThreatRule> GetAllRules() => Array.Empty<ThreatRule>();
+        public IReadOnlyList<ThreatEvent> GetRecentAllEvents(int count = 100) => Array.Empty<ThreatEvent>();
         public IReadOnlyList<ThreatEvent> GetRecentEvents(int userId, TimeSpan window) => Array.Empty<ThreatEvent>();
         public int GetUserRecentEventCount(int userId, string eventType, TimeSpan window) => 0;
+        public void UpdateRule(string eventType, int points, bool isEnabled) { }
     }
 
     private sealed class NoOpMail : IEmailSender

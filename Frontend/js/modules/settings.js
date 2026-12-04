@@ -128,6 +128,17 @@ async function renderSettingsPage(user) {
           <span class="badge badge-info">${esc(user.roleName)}</span>
         </div>
         <div class="setting-row">
+          <div class="setting-info"><div class="setting-title">API Connection Mode</div><div class="setting-desc">Switch between Prototype localStorage Mock and Live ASP.NET Core <code>Fortress.Api</code></div></div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <input id="st-api-url" class="form-control" style="max-width:210px;" value="${esc(api.getApiConfig().baseUrl)}" />
+            <select id="st-api-mode" class="form-select" style="max-width:130px;">
+              <option value="mock" ${api.getApiConfig().mode==="mock"?"selected":""}>Mock Demo</option>
+              <option value="live" ${api.getApiConfig().mode==="live"?"selected":""}>Live API</option>
+            </select>
+            <button type="button" class="btn btn-primary btn-sm" id="st-save-api">Apply</button>
+          </div>
+        </div>
+        <div class="setting-row">
           <div class="setting-info"><div class="setting-title">Prototype Demo Store</div><div class="setting-desc">Restore initial 18-table sample records</div></div>
           <button type="button" class="btn btn-secondary btn-sm" id="st-reset-demo">Reset Demo Data</button>
         </div>
@@ -152,7 +163,7 @@ async function renderSettingsPage(user) {
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-title">Threat Score &amp; Lockout Policy</div>
-            <div class="setting-desc">Current score: <strong>${user.threatScore}/100</strong>. Early Warning: 12 pts (Proposed) &bull; Suspicious: 40 pts &bull; Auto-Lock: 70 pts.</div>
+            <div class="setting-desc">Current score: <strong>${user.threatScore}/100</strong>. Cooldown: 5 failed logins &bull; Suspicious: 40 pts &bull; Critical Auto-Lock: 70 pts.</div>
           </div>
           ${statusBadge(user.status)}
         </div>
@@ -214,6 +225,13 @@ async function renderSettingsPage(user) {
       } catch (err) {
         showToast(err.message, "danger");
       }
+    });
+
+    document.getElementById("st-save-api")?.addEventListener("click", () => {
+      const m = document.getElementById("st-api-mode").value;
+      const u = document.getElementById("st-api-url").value.trim();
+      api.setApiMode(m, u || null);
+      showToast(`API mode set to ${m === "live" ? "Live ASP.NET Core API" : "Mock Prototype"}. Please sign in cleanly for the active mode.`, "info");
     });
 
     document.getElementById("st-reset-demo")?.addEventListener("click", async () => {

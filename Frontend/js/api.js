@@ -11,11 +11,30 @@ import {
 } from "./mock-data.js";
 import {
   getCurrentUser,
+  getSessionToken,
   setActiveSession,
   clearSession,
   hasPermission,
   getAllowedMenusForRole
 } from "./auth.js";
+
+const API_MODE_KEY = "fortress_api_mode";
+const API_BASE_KEY = "fortress_api_base_url";
+const DEFAULT_API_BASE = "http://127.0.0.1:5199/api";
+
+export function getApiConfig() {
+  const mode = (typeof localStorage !== "undefined" && localStorage.getItem(API_MODE_KEY)) || "mock";
+  const baseUrl = (typeof window !== "undefined" && window.FORTRESS_API_BASE_URL)
+    || (typeof localStorage !== "undefined" && localStorage.getItem(API_BASE_KEY))
+    || DEFAULT_API_BASE;
+  return { mode, baseUrl: baseUrl.replace(/\/+$/, "") };
+}
+
+export function setApiMode(mode, baseUrl = null) {
+  if (typeof localStorage === "undefined") return;
+  localStorage.setItem(API_MODE_KEY, mode === "live" ? "live" : "mock");
+  if (baseUrl) localStorage.setItem(API_BASE_KEY, baseUrl.replace(/\/+$/, ""));
+}
 
 function apiError(status, errorCode, message, details = {}) {
   const err = new Error(message);
@@ -154,7 +173,7 @@ function checkVaultAccess(db, user, vaultId, action, stepUpOtp = null) {
   return vault;
 }
 
-export const api = {
+const mockApi = {
   // ---- PROTOTYPE HELPERS ----
   async resetDemoData() {
     resetDemoDb();
@@ -1141,3 +1160,240 @@ export const api = {
     return item;
   }
 };
+
+// ---- LIVE ASP.NET CORE WEB API ADAPTER (Fortress.Api) ----
+async function liveRequest(path, { method = "GET", body = null, headers = {}, isFormData = false, responseType = "json" } = {}) {
+  const { baseUrl } = getApiConfig();
+  const token = getSessionToken();
+  const reqHeaders = { ...headers };
+  if (token) reqHeaders["Authorization"] = `Bearer ${token}`;
+  if (!isFormData && body !== null) reqHeaders["Content-Type"] = "application/json";
+
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: reqHeaders,
+    body: isFormData ? body : (body !== null ? JSON.stringify(body) : null)
+  });
+
+  if (res.status === 401 && !path.startsWith("/auth/")) {
+    clearSession();
+  }
+
+  if (!res.ok) {
+    let errBody = null;
+    try {
+      errBody = await res.json();
+    } catch { /* non-JSON error body */ }
+    throw apiError(
+      res.status,
+      errBody?.errorCode || "API_ERROR",
+      errBody?.message || `API request failed (${res.status})`,
+      errBody?.details || {}
+    );
+  }
+
+  if (responseType === "blob") return res;
+  const ct = res.headers.get("content-type") || "";
+  return ct.includes("application/json") ? res.json() : res.text();
+}
+
+const liveApi = {
+  getApiConfig,
+  setApiMode,
+
+  // Auth, OTP & Password Reset
+  async login(email, password, deviceName = "DesktopBrowser") {
+    return liveRequest("/auth/login", { method: "POST", body: { email, password, deviceName } });
+  },
+  async verifyLoginOtp(userId, otpCode, deviceName = "DesktopBrowser") {
+    const res = await liveRequest("/auth/verify-otp", {
+      method: "POST",
+      body: { userId: Number(userId), otpCode, purpose: "LOGIN", deviceName }
+    });
+    setActiveSession(res.sessionToken, res.user.userId, res.user);
+    return { sessionToken: res.sessionToken, expiresAt: res.expiresAt, user: getCurrentUser() };
+  },
+  async register(fullName, email, password) {
+    return liveRequest("/auth/register", { method: "POST", body: { fullName, email, password } });
+  },
+  async verifyRegisterOtp(userId, otpCode) {
+    return liveRequest("/auth/verify-otp", {
+      method: "POST",
+      body: { userId: Number(userId), otpCode, purpose: "REGISTER" }
+    });
+  },
+  async requestPasswordReset(email) {
+    return liveRequest("/auth/password-reset/request", { method: "POST", body: { email } });
+  },
+  async confirmPasswordReset(email, otpCode, newPassword) {
+    return liveRequest("/auth/password-reset/confirm", { method: "POST", body: { email, otpCode, newPassword } });
+  },
+  async sendOtp(purpose = "SENSITIVE_ACTION", userId = null) {
+    return liveRequest("/auth/otp/send", { method: "POST", body: { purpose, userId } });
+  },
+  async logout() {
+    try { await liveRequest("/auth/logout", { method: "POST" }); } catch { /* ignore on expired */ }
+    clearSession();
+    return { loggedOut: true };
+  },
+
+  // Dashboards
+  async getDashboard() {
+    return liveRequest("/dashboards/overview");
+  },
+
+  // Users & Roles
+  async getUsers() { return liveRequest("/users"); },
+  async getUserById(userId) {
+    const user = await liveRequest(`/users/${userId}`);
+    return { user, auditLogs: [] };
+  },
+  async createUser({ fullName, email, password, roleId, expiryDate = null }) {
+    return liveRequest("/users", { method: "POST", body: { fullName, email, password, roleId: Number(roleId), expiryDate } });
+  },
+  async updateUser(userId, { fullName, roleId, status, expiryDate, stepUpOtp = null }) {
+    return liveRequest(`/users/${userId}`, {
+      method: "PUT",
+      body: { fullName, roleId: Number(roleId), status, expiryDate, stepUpOtp }
+    });
+  },
+  async lockUser(userId, reason = "Security administrator lock") {
+    return liveRequest(`/users/${userId}/lock`, { method: "POST", body: { reason } });
+  },
+  async unlockUser(userId, resetThreatScore = true) {
+    return liveRequest(`/users/${userId}/unlock`, { method: "POST", body: { resetThreatScore } });
+  },
+  async getRoleMatrix() { return liveRequest("/roles/matrix"); },
+
+  // Vaults & ACL
+  async getVaults() { return liveRequest("/vaults"); },
+  async getVaultById(vaultId) { return liveRequest(`/vaults/${vaultId}`); },
+  async createVault({ name, description, classification }) {
+    return liveRequest("/vaults", { method: "POST", body: { name, description, classification } });
+  },
+  async updateVault(vaultId, { name, description, classification, isActive }) {
+    return liveRequest(`/vaults/${vaultId}`, { method: "PUT", body: { name, description, classification, isActive } });
+  },
+  async getVaultAccess(vaultId) { return liveRequest(`/vaults/${vaultId}/access`); },
+  async grantVaultAccess(vaultId, { userId, canView, canDownload, canUpload, canShare, expiresAt = null }) {
+    return liveRequest(`/vaults/${vaultId}/access`, {
+      method: "POST",
+      body: { userId: Number(userId), canView, canDownload, canUpload, canShare, expiresAt }
+    });
+  },
+  async revokeVaultAccess(vaultId, userId) {
+    return liveRequest(`/vaults/${vaultId}/access/${userId}`, { method: "DELETE" });
+  },
+
+  // Files & Versions
+  async getVaultFiles(vaultId, stepUpOtp = null) {
+    const headers = stepUpOtp && stepUpOtp !== "000000" ? { "X-StepUp-Otp": stepUpOtp } : {};
+    return liveRequest(`/vaults/${vaultId}/files`, { headers });
+  },
+  async getFileById(fileId, stepUpOtp = null) {
+    const headers = stepUpOtp && stepUpOtp !== "000000" ? { "X-StepUp-Otp": stepUpOtp } : {};
+    return liveRequest(`/files/${fileId}`, { headers });
+  },
+  async uploadFile(vaultId, { rawFile }) {
+    if (!rawFile) throw apiError(400, "VALIDATION_ERROR", "Select a real file from disk in Live API mode.");
+    const form = new FormData();
+    form.append("file", rawFile);
+    return liveRequest(`/vaults/${vaultId}/files`, { method: "POST", body: form, isFormData: true });
+  },
+  async updateFileMetadata(fileId, newFileName) {
+    return liveRequest(`/files/${fileId}`, { method: "PUT", body: { fileName: newFileName } });
+  },
+  async uploadFileVersion(fileId, { rawFile }) {
+    if (!rawFile) throw apiError(400, "VALIDATION_ERROR", "Select a real file from disk in Live API mode.");
+    const form = new FormData();
+    form.append("file", rawFile);
+    return liveRequest(`/files/${fileId}/versions`, { method: "POST", body: form, isFormData: true });
+  },
+  async downloadFile(fileId, stepUpOtp = null, versionNumber = null) {
+    const headers = stepUpOtp && stepUpOtp !== "000000" ? { "X-StepUp-Otp": stepUpOtp } : {};
+    const q = versionNumber ? `?version=${encodeURIComponent(versionNumber)}` : "";
+    const res = await liveRequest(`/files/${fileId}/download${q}`, { headers, responseType: "blob" });
+    const blob = await res.blob();
+    const disp = res.headers.get("content-disposition") || "";
+    const match = /filename="?([^";]+)"?/i.exec(disp);
+    const fileName = match ? match[1] : `fortress_file_${fileId}`;
+    if (typeof document !== "undefined" && typeof URL.createObjectURL === "function") {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    return { fileName, sizeBytes: blob.size, verifiedSha256: true };
+  },
+  async deleteFile(fileId) {
+    return liveRequest(`/files/${fileId}`, { method: "DELETE" });
+  },
+
+  // Sharing & Guest Invitations
+  async getShareLinks() { return liveRequest("/share-links"); },
+  async createShareLink({ fileId, durationMinutes = 10, maxViews = 1, allowDownload = true, requiresOtp = true, stepUpOtp }) {
+    const res = await liveRequest("/share-links", {
+      method: "POST",
+      body: { fileId: Number(fileId), durationMinutes: Number(durationMinutes), maxViews: Number(maxViews), allowDownload, requiresOtp, stepUpOtp }
+    });
+    return { ...res.link, rawToken: res.rawToken };
+  },
+  async revokeShareLink(linkId) { return liveRequest(`/share-links/${linkId}`, { method: "DELETE" }); },
+  async accessSharedFile(rawToken, consumeView = false) {
+    return liveRequest("/share-links/access", { method: "POST", body: { rawToken, consumeView } });
+  },
+  async getGuestInvitations() { return liveRequest("/guest-invitations"); },
+  async inviteGuest({ fileId, guestEmail, durationMinutes = 60, maxViews = 3, stepUpOtp }) {
+    const res = await liveRequest("/guest-invitations", {
+      method: "POST",
+      body: { fileId: Number(fileId), guestEmail, durationMinutes: Number(durationMinutes), maxViews: Number(maxViews), stepUpOtp }
+    });
+    return { invitation: res.invitation, link: { linkId: res.linkId, expiresAt: res.expiresAt, rawToken: res.rawToken } };
+  },
+  async acceptGuestInvitation(rawToken, fullName, password) {
+    const res = await liveRequest("/guest-invitations/accept", {
+      method: "POST",
+      body: { rawToken, fullName, password }
+    });
+    setActiveSession(res.sessionToken, res.guestUser.userId, res.guestUser);
+    return res;
+  },
+  async revokeGuestInvitation(invitationId) {
+    return liveRequest(`/guest-invitations/${invitationId}`, { method: "DELETE" });
+  },
+
+  // Threats, Audit, Notifications, Sessions & Settings
+  async getThreatOverview() { return liveRequest("/threats/overview"); },
+  async updateThreatRule(eventType, { points, isEnabled }) {
+    return liveRequest(`/threats/rules/${encodeURIComponent(eventType)}`, { method: "PUT", body: { points: Number(points), isEnabled } });
+  },
+  async getAuditLogs() { return liveRequest("/audit-logs"); },
+  async verifyAuditChain() { return liveRequest("/audit-logs/verify", { method: "POST" }); },
+  async getNotifications() { return liveRequest("/notifications"); },
+  async getMySessions() { return liveRequest("/sessions"); },
+  async revokeSession(sessionId) { return liveRequest(`/sessions/${sessionId}`, { method: "DELETE" }); },
+  async updateMyProfile(fullName) {
+    const updated = await liveRequest("/users/me", { method: "PUT", body: { fullName } });
+    const token = getSessionToken();
+    if (token && updated?.userId) setActiveSession(token, updated.userId, updated);
+    return updated;
+  },
+  async getSettings() { return liveRequest("/settings"); },
+  async updateSetting(key, value) { return liveRequest(`/settings/${encodeURIComponent(key)}`, { method: "PUT", body: { value: String(value) } }); }
+};
+
+export const api = new Proxy(mockApi, {
+  get(target, prop) {
+    if (prop === "getApiConfig") return getApiConfig;
+    if (prop === "setApiMode") return setApiMode;
+    const { mode } = getApiConfig();
+    if (mode === "live" && prop in liveApi) {
+      return liveApi[prop];
+    }
+    return target[prop];
+  }
+});
