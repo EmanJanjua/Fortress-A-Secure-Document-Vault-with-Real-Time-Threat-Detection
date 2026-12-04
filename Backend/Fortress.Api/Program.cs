@@ -9,6 +9,7 @@ using Fortress.Services.Dashboards;
 using Fortress.Services.Email;
 using Fortress.Services.Files;
 using Fortress.Services.Otp;
+using Fortress.Services.Sharing;
 using Fortress.Services.Threat;
 using Fortress.Services.Vaults;
 using System.Text.Json;
@@ -50,6 +51,7 @@ builder.Services.AddScoped<IUserSessionRepository, UserSessionRepository>();
 builder.Services.AddScoped<ISystemSettingRepository, SystemSettingRepository>();
 builder.Services.AddScoped<INotificationRepository, NotificationRepository>();
 builder.Services.AddScoped<IRoleRepository, RoleRepository>();
+builder.Services.AddScoped<IGuestInvitationRepository, GuestInvitationRepository>();
 
 // Core Security & Business Services
 builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
@@ -62,6 +64,8 @@ builder.Services.AddScoped<IAccessGuard, AccessGuard>();
 builder.Services.AddScoped<AuthenticationService>();
 builder.Services.AddScoped<DashboardService>();
 builder.Services.AddScoped<VaultService>();
+builder.Services.AddScoped<ShareService>();
+builder.Services.AddScoped<GuestService>();
 builder.Services.AddScoped<FileService>(sp =>
 {
     var env = sp.GetRequiredService<IWebHostEnvironment>();

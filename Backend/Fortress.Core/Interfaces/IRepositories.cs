@@ -55,10 +55,22 @@ public interface IFileRepository
 public interface IShareRepository
 {
     int CreateShareLink(ShareLink link);
+    ShareLink? GetById(int linkId);
     ShareLink? GetByTokenHash(byte[] tokenHash);
     bool IncrementViewsUsed(int linkId);
     void RevokeLink(int linkId);
     IReadOnlyList<ShareLink> GetActiveLinks();
+    IReadOnlyList<ShareLink> GetAllLinks();
+}
+
+public interface IGuestInvitationRepository
+{
+    int Insert(GuestInvitation invitation);
+    GuestInvitation? GetById(int invitationId);
+    GuestInvitation? GetPendingByLinkId(int linkId);
+    IReadOnlyList<GuestInvitation> GetAll();
+    void MarkAccepted(int invitationId, int guestUserId);
+    void Revoke(int invitationId);
 }
 
 public interface IOtpRepository

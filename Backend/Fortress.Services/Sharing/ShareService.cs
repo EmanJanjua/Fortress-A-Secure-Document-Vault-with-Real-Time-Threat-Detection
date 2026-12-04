@@ -39,7 +39,10 @@ public class ShareService
         int fileId,
         string? stepUpOtp = null,
         int durationMinutes = 10,
-        int maxViews = 1)
+        int maxViews = 1,
+        bool allowDownload = true,
+        bool requiresOtp = true,
+        UserSession? activeSession = null)
     {
         if (creator == null) throw new ArgumentNullException(nameof(creator));
 
@@ -49,8 +52,9 @@ public class ShareService
             throw new FileNotFoundException("File not found or inactive.");
         }
 
-        // 1. Authorization check
-        var ctx = new VaultAccessContext { VaultId = file.VaultId, RequestedAction = "SHARE" };
+        // 1. Authorization check (supports active 10-min TopSecret grant for this vault)
+        bool topSecretOk = activeSession != null && activeSession.HasValidTopSecretStepUp(file.VaultId);
+        var ctx = new VaultAccessContext { VaultId = file.VaultId, RequestedAction = "SHARE", IsOtpVerifiedForTopSecret = topSecretOk };
         if (!_accessGuard.Check(creator, "FILE_SHARE", $"FileId:{fileId}", ctx))
         {
             throw new AccessDeniedException("You do not have permission to share this file.", "FILE_SHARE", $"FileId:{fileId}");
@@ -77,6 +81,8 @@ public class ShareService
             ExpiresAt = DateTime.UtcNow.AddMinutes(Math.Max(1, durationMinutes)),
             MaxViews = Math.Max(1, maxViews),
             ViewsUsed = 0,
+            AllowDownload = allowDownload,
+            RequiresOtp = requiresOtp,
             IsRevoked = false
         };
 
@@ -87,10 +93,18 @@ public class ShareService
         return (rawToken, link);
     }
 
+    public IReadOnlyList<ShareLink> GetLinksForUser(User actor)
+    {
+        var all = _shareRepository.GetAllLinks();
+        if (actor.IsSystemAccount || actor.RoleId == (int)UserRole.VaultManager)
+            return all;
+        return all.Where(l => l.CreatedBy == actor.UserId).ToList();
+    }
+
     /// <summary>
-    /// Consumes a view on a temporary share link atomically and returns the associated file metadata.
+    /// Validates a temporary share token and optionally consumes a view atomically.
     /// </summary>
-    public VaultFile AccessSharedFile(string rawToken)
+    public (ShareLink Link, VaultFile File) ResolveSharedFile(string rawToken, bool consumeView = true)
     {
         if (string.IsNullOrWhiteSpace(rawToken))
             throw new FortressException("Invalid share token.");
@@ -107,25 +121,37 @@ public class ShareService
         if (link.ExpiresAt <= DateTime.UtcNow)
             throw new FortressException("This share link has expired.");
 
-        // Atomic check-and-increment to prevent race condition view exhaustion
-        bool viewAcquired = _shareRepository.IncrementViewsUsed(link.LinkId);
-        if (!viewAcquired)
-        {
+        if (link.ViewsUsed >= link.MaxViews)
             throw new FortressException("Maximum view limit reached for this share link.");
+
+        if (consumeView)
+        {
+            bool viewAcquired = _shareRepository.IncrementViewsUsed(link.LinkId);
+            if (!viewAcquired)
+                throw new FortressException("Maximum view limit reached for this share link.");
+            link.ViewsUsed += 1;
+            _auditLogger.Log(null, "SHARE_LINK_VIEWED", $"LinkId:{link.LinkId}|FileId:{link.FileId}", AuditResult.Allowed, "SharedAccessPortal");
         }
 
         var file = _fileRepository.GetById(link.FileId);
         if (file == null || file.Status != FileStatus.Active)
-        {
             throw new FileNotFoundException("The shared document is no longer accessible.");
-        }
 
-        _auditLogger.Log(null, "SHARE_LINK_VIEWED", $"LinkId:{link.LinkId}|FileId:{link.FileId}", AuditResult.Allowed, "AnonymousGuest");
+        return (link, file);
+    }
+
+    public VaultFile AccessSharedFile(string rawToken)
+    {
+        var (_, file) = ResolveSharedFile(rawToken, consumeView: true);
         return file;
     }
 
     public void RevokeLink(User user, int linkId)
     {
+        var link = _shareRepository.GetById(linkId) ?? throw new FortressException("Share link not found.");
+        if (!user.IsSystemAccount && user.RoleId != (int)UserRole.VaultManager && link.CreatedBy != user.UserId)
+            throw new AccessDeniedException("Only the link creator, Vault Manager, or Super User can revoke this share link.", "FILE_SHARE", $"LinkId:{linkId}");
+
         _shareRepository.RevokeLink(linkId);
         _auditLogger.Log(user.UserId, "SHARE_LINK_REVOKED", $"LinkId:{linkId}", AuditResult.Allowed);
     }
