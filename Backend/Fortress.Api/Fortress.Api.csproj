@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>LatestMajor</RollForward>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Fortress.Api</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Fortress.Core\Fortress.Core.csproj" />
+    <ProjectReference Include="..\Fortress.Data\Fortress.Data.csproj" />
+    <ProjectReference Include="..\Fortress.Services\Fortress.Services.csproj" />
+  </ItemGroup>
+
+</Project>

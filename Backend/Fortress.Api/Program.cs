@@ -1,0 +1,69 @@
+using Fortress.Api.Middleware;
+using Fortress.Core.Interfaces;
+using Fortress.Data.Connection;
+using Fortress.Data.Repositories;
+using Fortress.Services.AccessControl;
+using Fortress.Services.Audit;
+using Fortress.Services.Authentication;
+using Fortress.Services.Dashboards;
+using Fortress.Services.Email;
+using Fortress.Services.Otp;
+using Fortress.Services.Threat;
+using System.Text.Json;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddControllers()
+    .AddJsonOptions(opts =>
+    {
+        opts.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+    });
+
+var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+    ?? new[] { "http://127.0.0.1:5505", "http://localhost:5505" };
+
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("FortressFrontend", policy =>
+    {
+        policy.WithOrigins(allowedOrigins)
+              .WithHeaders("Authorization", "Content-Type", "X-StepUp-Otp")
+              .WithMethods("GET", "POST", "PUT", "DELETE", "OPTIONS");
+    });
+});
+
+// Database connection
+string? connStr = builder.Configuration.GetConnectionString("DefaultConnection");
+builder.Services.AddSingleton(_ => new DatabaseConnection(connStr));
+
+// ADO.NET Repositories
+builder.Services.AddScoped<IUserRepository, UserRepository>();
+builder.Services.AddScoped<IVaultRepository, VaultRepository>();
+builder.Services.AddScoped<IFileRepository, FileRepository>();
+builder.Services.AddScoped<IOtpRepository, OtpRepository>();
+builder.Services.AddScoped<IShareRepository, ShareRepository>();
+builder.Services.AddScoped<IThreatRepository, ThreatRepository>();
+builder.Services.AddScoped<IAuditRepository, AuditRepository>();
+builder.Services.AddScoped<IUserSessionRepository, UserSessionRepository>();
+builder.Services.AddScoped<ISystemSettingRepository, SystemSettingRepository>();
+builder.Services.AddScoped<INotificationRepository, NotificationRepository>();
+
+// Core Security & Business Services (Slice 1)
+builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
+builder.Services.AddScoped<AuditLogger>();
+builder.Services.AddScoped<IAuditLogger>(sp => sp.GetRequiredService<AuditLogger>());
+builder.Services.AddScoped<IAuditVerifier>(sp => sp.GetRequiredService<AuditLogger>());
+builder.Services.AddScoped<IOtpService, OtpService>();
+builder.Services.AddScoped<IThreatEngine, ThreatEngine>();
+builder.Services.AddScoped<IAccessGuard, AccessGuard>();
+builder.Services.AddScoped<AuthenticationService>();
+builder.Services.AddScoped<DashboardService>();
+
+var app = builder.Build();
+
+app.UseCors("FortressFrontend");
+app.UseMiddleware<ApiExceptionMiddleware>();
+app.UseMiddleware<SessionAuthMiddleware>();
+app.MapControllers();
+
+app.Run();
