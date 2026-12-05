@@ -1,8 +1,8 @@
 -- ============================================================================
--- SCRIPT 09: ApplyLockedSchemaUpdates.sql
--- PROJECT: Fortress - Secure Document Vault with Threat Detection
--- DESCRIPTION: Idempotent additive migration aligning existing FortressDB
---              instances with the locked Decisions 1-4 (no row data deleted).
+-- MIGRATION 001: ApplyLockedSchemaUpdates.sql
+-- DESCRIPTION: Idempotent additive migration for pre-existing FortressDB
+--              databases created before Decisions 1-4 columns were folded into
+--              the baseline table scripts (safe to re-run without losing rows).
 -- ============================================================================
 
 USE FortressDB;
@@ -68,17 +68,5 @@ IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_Vaults_Class
     CHECK (Classification IN ('Normal', 'Confidential', 'TopSecret'));
 GO
 
--- 5. Seed brute-force cooldown settings
-MERGE dbo.SystemSettings AS target
-USING (VALUES
-    ('MAX_FAILED_LOGIN_ATTEMPTS', '5', 'Consecutive wrong passwords before temporary login cooldown'),
-    ('FAILED_LOGIN_COOLDOWN_MINUTES', '15', 'Temporary login lockout duration in minutes after max failed passwords')
-) AS source (SettingKey, SettingValue, Description)
-ON (target.SettingKey = source.SettingKey)
-WHEN NOT MATCHED THEN
-    INSERT (SettingKey, SettingValue, Description, UpdatedAt)
-    VALUES (source.SettingKey, source.SettingValue, source.Description, SYSUTCDATETIME());
-GO
-
-PRINT 'Locked schema updates applied successfully.';
+PRINT 'Migration 001 (Locked Schema Updates) verified/applied cleanly.';
 GO
