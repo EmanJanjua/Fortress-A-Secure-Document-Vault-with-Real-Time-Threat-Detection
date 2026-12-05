@@ -161,14 +161,22 @@ Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection/
 │   ├── css/                          (reset, theme, layout, components, forms, tables, pages/*)
 │   ├── js/                           (app, api, auth, mock-data, navigation, router, ui, modules/*)
 │   └── pages/                        (auth, dashboards, users, vaults, files, sharing, guests, security, audit, settings)
-├── Database/                         [PLANNED - migrate & reconcile from old project]
-│   └── Scripts/                      (01_CreateDatabase.sql .. 08_SeedData.sql + migration deltas)
-├── Backend/                          [PLANNED]
+├── Database/                         [IMPLEMENTED - Cleanly separated SQL component]
+│   ├── README.md
+│   ├── Scripts/                      (01_CreateDatabase.sql + RunAll.sql master runner)
+│   ├── Tables/                       (01_Roles.sql .. 18_SystemSettings.sql with FKs/Checks/Indexes)
+│   ├── StoredProcedures/             (01_UserAndRoleProcedures.sql .. 04_ThreatProcedures.sql)
+│   ├── Views/                        (01_ThreatAndAuditViews.sql, 02_VaultAndShareViews.sql)
+│   ├── Triggers/                     (01_TR_ProtectSuperUser.sql .. 03_TR_EnforceThreatLockout.sql)
+│   ├── SeedData/                     (01..03 seed scripts)
+│   ├── Migrations/                   (001_ApplyLockedSchemaUpdates.sql)
+│   └── ERD/                          (Fortress_ERD.png + README.md)
+├── Backend/                          [MODULAR IN PROGRESS]
 │   ├── Fortress.sln
-│   ├── Fortress.Core/                (Entities, Users OOP hierarchy, Enums, Interfaces, Exceptions, CryptoHelper)
-│   ├── Fortress.Data/                (DatabaseConnection, ADO.NET Repositories)
-│   ├── Fortress.Services/            (Business Services, AccessGuard, ThreatEngine, AuditLogger, FileService)
-│   ├── Fortress.Api/                 [NEW PLANNED] (Controllers/, Middleware/, Filters/, DTOs/, Program.cs, appsettings.json)
+│   ├── Shared/                       (Shared contracts, BaseRepository, Enums, Exceptions, RequireAuth)
+│   ├── Modules/                      (Module01_UserRoleManagement implemented; Modules 02..17 module-by-module)
+│   ├── Fortress.Core/, Fortress.Data/, Fortress.Services/   (Transitional slice layers)
+│   ├── Fortress.Api/                 (ASP.NET Core host, Program.cs, Middleware, appsettings.json)
 │   └── Fortress.Tests/               (xUnit unit & integration tests)
 └── Storage/                          [PLANNED - gitignored local vault file root]
 ```
@@ -644,7 +652,7 @@ Fill in team member names once roles are assigned:
 ### 14.2 Building & Running the Target Backend (`PLANNED` — Once Migrated)
 1. **Provision Database:**
    - Ensure SQL Server (`.\SQLEXPRESS` or configured instance) is running.
-   - Execute `Database/Scripts/01_CreateDatabase.sql` through `08_SeedData.sql` in strict numeric order via `sqlcmd` or SSMS.
+   - From `Database/Scripts/`, run `sqlcmd -S ".\SQLEXPRESS" -E -C -b -i "RunAll.sql"` to execute all `Tables/`, `StoredProcedures/`, `Views/`, `Triggers/`, and `SeedData/` scripts in order.
 2. **Configure Secrets (`Fortress.Api`):**
    - Set SQL connection string & SMTP/JWT secrets using `dotnet user-secrets set ...` in `Backend/Fortress.Api`.
    - Ensure `Storage/` exists outside git tracking.
