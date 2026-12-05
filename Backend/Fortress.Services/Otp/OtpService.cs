@@ -1,9 +1,12 @@
-using Fortress.Core.Enums;
-using Fortress.Core.Exceptions;
-using Fortress.Core.Helpers;
+using Fortress.Shared.Database;
+using Fortress.Shared.Models;
+using Fortress.Modules.Module01_UserRoleManagement;
 using Fortress.Core.Interfaces;
 using Fortress.Core.Models.Domain;
-using Fortress.Core.Models.Domain.Users;
+using Fortress.Shared.Contracts;
+using Fortress.Shared.Enums;
+using Fortress.Shared.Exceptions;
+using Fortress.Shared.Utilities;
 
 namespace Fortress.Services.Otp;
 
@@ -23,7 +26,7 @@ public class OtpService : IOtpService
         _emailSender = emailSender ?? throw new ArgumentNullException(nameof(emailSender));
     }
 
-    public async Task<string> GenerateAndSendOtpAsync(User user, OtpPurpose purpose, string? destinationEmail = null)
+    public async Task<string> GenerateAndSendOtpAsync(IUserPrincipal user, OtpPurpose purpose, string? destinationEmail = null)
     {
         if (user == null) throw new ArgumentNullException(nameof(user));
 

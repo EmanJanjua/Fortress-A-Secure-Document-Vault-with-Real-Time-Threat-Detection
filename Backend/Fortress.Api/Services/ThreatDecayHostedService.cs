@@ -1,5 +1,8 @@
+using Fortress.Shared.Contracts;
+using Fortress.Shared.Models;
+using Fortress.Modules.Module01_UserRoleManagement;
 using Fortress.Core.Interfaces;
-using Fortress.Data.Connection;
+using Fortress.Shared.Database;
 using Fortress.Services.Threat;
 
 namespace Fortress.Api.Services;

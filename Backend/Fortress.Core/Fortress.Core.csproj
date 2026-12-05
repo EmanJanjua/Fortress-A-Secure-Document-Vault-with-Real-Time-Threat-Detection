@@ -7,4 +7,8 @@
     <RootNamespace>Fortress.Core</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\Shared\Fortress.Shared.csproj" />
+  </ItemGroup>
+
 </Project>

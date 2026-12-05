@@ -1,5 +1,4 @@
 using Fortress.Core.Models.Domain;
-using Fortress.Core.Models.Domain.Users;
 
 namespace Fortress.Core.Interfaces;
 
@@ -7,49 +6,6 @@ public interface IRepository<T> where T : class
 {
     T? GetById(int id);
     IReadOnlyList<T> GetAll();
-}
-
-public interface IUserRepository
-{
-    User? GetById(int userId);
-    User? GetByEmail(string email);
-    int Insert(User user);
-    void Update(User user);
-    void UpdatePassword(int userId, byte[] passwordHash, byte[] salt);
-    void UpdateStatus(int userId, string status);
-    void LockUser(int userId, string? reason);
-    void UpdateFailedLoginState(int userId, byte failedAttempts, DateTime? lockoutExpiresAt);
-    void UpdateLastLogin(int userId);
-    void UpdateThreatScore(int userId, int threatScore);
-    void RecordLoginAttempt(int? userId, string email, bool success, string? deviceName, string? ipAddress);
-    IReadOnlyList<User> GetAll();
-    IReadOnlyList<string> GetUserPermissions(int userId);
-}
-
-public interface IVaultRepository
-{
-    Vault? GetById(int vaultId);
-    IReadOnlyList<Vault> GetAllVaults();
-    IReadOnlyList<Vault> GetVaultsByOwner(int ownerId);
-    IReadOnlyList<Vault> GetAccessibleVaults(int userId);
-    int CreateVault(Vault vault);
-    void UpdateVault(Vault vault);
-    VaultAccess? GetAccess(int vaultId, int userId);
-    IReadOnlyList<VaultAccess> GetAccessList(int vaultId);
-    void SetAccess(VaultAccess access);
-    void RemoveAccess(int vaultId, int userId);
-}
-
-public interface IFileRepository
-{
-    VaultFile? GetById(int fileId);
-    IReadOnlyList<VaultFile> GetFilesByVault(int vaultId);
-    int InsertFile(VaultFile file);
-    void UpdateFileName(int fileId, string newFileName);
-    void UpdateFileStatus(int fileId, string status);
-    void UpdateFileAfterNewVersion(int fileId, string storedFileName, string storedPath, long sizeBytes, byte[] fileHash);
-    void InsertVersion(FileVersion version);
-    IReadOnlyList<FileVersion> GetVersions(int fileId);
 }
 
 public interface IShareRepository
@@ -124,11 +80,4 @@ public interface INotificationRepository
     int Insert(EmailNotification notification);
     IReadOnlyList<EmailNotification> GetAllRecent(int count = 100);
     IReadOnlyList<EmailNotification> GetByUserId(int userId, int count = 100);
-}
-
-public interface IRoleRepository
-{
-    IReadOnlyList<RoleInfo> GetAllRoles();
-    IReadOnlyList<PermissionInfo> GetAllPermissions();
-    Dictionary<int, IReadOnlyList<string>> GetRolePermissionsMap();
 }

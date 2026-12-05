@@ -1,3 +1,7 @@
+using Fortress.Shared.Contracts;
+using Fortress.Shared.Database;
+using Fortress.Shared.Models;
+using Fortress.Modules.Module01_UserRoleManagement;
 using Fortress.Api.DTOs;
 using Fortress.Api.Middleware;
 using Fortress.Services.Dashboards;

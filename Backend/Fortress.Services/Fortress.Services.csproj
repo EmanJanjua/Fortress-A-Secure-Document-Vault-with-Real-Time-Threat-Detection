@@ -14,6 +14,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Shared\Fortress.Shared.csproj" />
+    <ProjectReference Include="..\Modules\Fortress.Modules.csproj" />
     <ProjectReference Include="..\Fortress.Core\Fortress.Core.csproj" />
     <ProjectReference Include="..\Fortress.Data\Fortress.Data.csproj" />
   </ItemGroup>

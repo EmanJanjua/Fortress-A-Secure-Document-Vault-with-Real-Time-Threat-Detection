@@ -1,8 +1,11 @@
-using Fortress.Core.Enums;
+using Fortress.Modules.Module06_VaultManagement;
+using Fortress.Shared.Contracts;
+using Fortress.Shared.Models;
+using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Shared.Enums;
 using Fortress.Core.Interfaces;
 using Fortress.Core.Models.Domain;
-using Fortress.Core.Models.Domain.Users;
-using Fortress.Data.Connection;
+using Fortress.Shared.Database;
 using Microsoft.Data.SqlClient;
 
 namespace Fortress.Services.Dashboards;

@@ -1,6 +1,10 @@
+using Fortress.Modules.Module06_VaultManagement;
+using Fortress.Shared.Models;
+using Fortress.Modules.Module01_UserRoleManagement;
 using Fortress.Core.Interfaces;
 using Fortress.Core.Models.Domain;
-using Fortress.Data.Connection;
+using Fortress.Shared.Contracts;
+using Fortress.Shared.Database;
 using Microsoft.Data.SqlClient;
 using System.Data;
 
@@ -9,7 +13,7 @@ namespace Fortress.Data.Repositories;
 /// <summary>
 /// ADO.NET repository managing persistent user sessions and 10-minute session/vault-scoped TopSecret grants.
 /// </summary>
-public class UserSessionRepository : BaseRepository, IUserSessionRepository
+public class UserSessionRepository : BaseRepository, IUserSessionRepository, IUserSessionRevoker, ITopSecretSessionManager
 {
     public UserSessionRepository(DatabaseConnection db) : base(db) { }
 

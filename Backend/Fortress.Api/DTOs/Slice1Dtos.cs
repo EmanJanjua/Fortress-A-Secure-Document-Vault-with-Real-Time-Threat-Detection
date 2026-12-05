@@ -11,5 +11,3 @@ public record VerifyOtpRequest(int? UserId, string? Email, string OtpCode, strin
 public record PasswordResetRequestDto(string Email);
 
 public record PasswordResetConfirmDto(string Email, string OtpCode, string NewPassword);
-
-public record ApiErrorResponse(int Status, string ErrorCode, string Message, object? Details = null);

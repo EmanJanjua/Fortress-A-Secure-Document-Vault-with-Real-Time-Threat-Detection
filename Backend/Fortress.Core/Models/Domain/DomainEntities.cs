@@ -1,61 +1,9 @@
-using Fortress.Core.Enums;
+using Fortress.Shared.Contracts;
+using Fortress.Shared.Enums;
 
 namespace Fortress.Core.Models.Domain;
 
-public class Vault
-{
-    public int VaultId { get; set; }
-    public string Name { get; set; } = string.Empty;
-    public string Description { get; set; } = string.Empty;
-    public VaultClassification Classification { get; set; } = VaultClassification.Normal;
-    public int OwnerId { get; set; }
-    public bool IsActive { get; set; } = true;
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-    public DateTime? UpdatedAt { get; set; }
-}
-
-public class VaultAccess
-{
-    public int VaultId { get; set; }
-    public int UserId { get; set; }
-    public bool CanView { get; set; }
-    public bool CanDownload { get; set; }
-    public bool CanUpload { get; set; }
-    public bool CanShare { get; set; }
-    public DateTime GrantedAt { get; set; } = DateTime.UtcNow;
-    public int GrantedBy { get; set; }
-    public DateTime? ExpiresAt { get; set; }
-}
-
-public class VaultFile
-{
-    public int FileId { get; set; }
-    public int VaultId { get; set; }
-    public string FileName { get; set; } = string.Empty;
-    public string StoredFileName { get; set; } = string.Empty;
-    public string StoredPath { get; set; } = string.Empty;
-    public string Extension { get; set; } = string.Empty;
-    public string? ContentType { get; set; }
-    public long SizeBytes { get; set; }
-    public int UploadedBy { get; set; }
-    public DateTime UploadedAt { get; set; } = DateTime.UtcNow;
-    public byte[] FileHash { get; set; } = Array.Empty<byte>();
-    public FileStatus Status { get; set; } = FileStatus.Active;
-}
-
-public class FileVersion
-{
-    public int VersionId { get; set; }
-    public int FileId { get; set; }
-    public int VersionNumber { get; set; }
-    public string StoredPath { get; set; } = string.Empty;
-    public byte[] FileHash { get; set; } = Array.Empty<byte>();
-    public long SizeBytes { get; set; }
-    public int UploadedBy { get; set; }
-    public DateTime UploadedAt { get; set; } = DateTime.UtcNow;
-}
-
-public class ShareLink
+public class ShareLink : IShareLinkCheck
 {
     public int LinkId { get; set; }
     public int FileId { get; set; }
@@ -130,7 +78,7 @@ public class ThreatEvent
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
-public class UserSession
+public class UserSession : ITopSecretSession
 {
     public Guid SessionId { get; set; } = Guid.NewGuid();
     public int UserId { get; set; }
@@ -150,6 +98,12 @@ public class UserSession
         && TopSecretVaultId == vaultId
         && TopSecretTokenExpiresAt.HasValue
         && TopSecretTokenExpiresAt.Value > DateTime.UtcNow;
+
+    public void SetTopSecretStepUp(int vaultId, DateTime expiresAt)
+    {
+        TopSecretVaultId = vaultId;
+        TopSecretTokenExpiresAt = expiresAt;
+    }
 }
 
 public class SystemSetting
@@ -172,20 +126,6 @@ public class EmailNotification
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? SentAt { get; set; }
     public string? ErrorMessage { get; set; }
-}
-
-public class RoleInfo
-{
-    public int RoleId { get; set; }
-    public string RoleName { get; set; } = string.Empty;
-    public string? Description { get; set; }
-}
-
-public class PermissionInfo
-{
-    public int PermissionId { get; set; }
-    public string Code { get; set; } = string.Empty;
-    public string? Description { get; set; }
 }
 
 public class AuditEntry

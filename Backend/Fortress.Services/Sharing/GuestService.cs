@@ -1,10 +1,14 @@
-using Fortress.Core.Enums;
-using Fortress.Core.Exceptions;
-using Fortress.Core.Factories;
-using Fortress.Core.Helpers;
+using Fortress.Modules.Module07_FileManagement;
+using Fortress.Modules.Module06_VaultManagement;
+using Fortress.Shared.Contracts;
+using Fortress.Shared.Database;
+using Fortress.Shared.Models;
+using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Shared.Enums;
+using Fortress.Shared.Exceptions;
+using Fortress.Shared.Utilities;
 using Fortress.Core.Interfaces;
 using Fortress.Core.Models.Domain;
-using Fortress.Core.Models.Domain.Users;
 
 namespace Fortress.Services.Sharing;
 

@@ -1,3 +1,8 @@
+using Fortress.Modules.Module06_VaultManagement;
+using Fortress.Shared.Contracts;
+using Fortress.Shared.Database;
+using Fortress.Shared.Models;
+using Fortress.Modules.Module01_UserRoleManagement;
 using Fortress.Core.Interfaces;
 using Microsoft.Extensions.Configuration;
 using System.Net;

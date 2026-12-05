@@ -1,4 +1,7 @@
-using Fortress.Data.Connection;
+using Fortress.Shared.Contracts;
+using Fortress.Shared.Models;
+using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Shared.Database;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
 

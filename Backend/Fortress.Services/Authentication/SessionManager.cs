@@ -1,4 +1,7 @@
-using Fortress.Core.Models.Domain.Users;
+using Fortress.Shared.Contracts;
+using Fortress.Shared.Database;
+using Fortress.Shared.Models;
+using Fortress.Modules.Module01_UserRoleManagement;
 
 namespace Fortress.Services.Authentication;
 

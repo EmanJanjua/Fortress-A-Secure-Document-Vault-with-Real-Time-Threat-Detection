@@ -1,18 +1,19 @@
-using Fortress.Api.DTOs;
-using Fortress.Core.Enums;
-using Fortress.Core.Exceptions;
-using Fortress.Core.Helpers;
 using Fortress.Core.Interfaces;
 using Fortress.Core.Models.Domain;
-using Fortress.Core.Models.Domain.Users;
+using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Shared.Constants;
+using Fortress.Shared.Enums;
+using Fortress.Shared.Exceptions;
+using Fortress.Shared.Models;
+using Fortress.Shared.Utilities;
 using System.Text.Json;
 
 namespace Fortress.Api.Middleware;
 
 public static class HttpContextAuthExtensions
 {
-    public const string UserItemKey = "Fortress.CurrentUser";
-    public const string SessionItemKey = "Fortress.CurrentSession";
+    public const string UserItemKey = SecurityDefaults.CurrentUserItemKey;
+    public const string SessionItemKey = SecurityDefaults.CurrentSessionItemKey;
 
     public static User? GetCurrentUser(this HttpContext ctx) =>
         ctx.Items.TryGetValue(UserItemKey, out var u) ? u as User : null;

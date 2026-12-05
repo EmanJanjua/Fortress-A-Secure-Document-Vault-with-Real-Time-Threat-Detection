@@ -1,13 +1,16 @@
-using Fortress.Core.Enums;
-using Fortress.Core.Exceptions;
+using Fortress.Shared.Contracts;
+using Fortress.Shared.Database;
+using Fortress.Shared.Models;
+using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Shared.Enums;
+using Fortress.Shared.Exceptions;
 using Fortress.Core.Interfaces;
 using Fortress.Core.Models.Domain;
-using Fortress.Core.Models.Domain.Users;
-using Fortress.Services.AccessControl;
+using Fortress.Modules.Module05_AccessControl;
 using Fortress.Services.Audit;
-using Fortress.Services.Files;
+using Fortress.Modules.Module07_FileManagement;
 using Fortress.Services.Threat;
-using Fortress.Services.Vaults;
+using Fortress.Modules.Module06_VaultManagement;
 using System.Text;
 using Xunit;
 
@@ -194,7 +197,7 @@ public class Slice2DomainTests
 
     private sealed class NoOpOtp : IOtpService
     {
-        public Task<string> GenerateAndSendOtpAsync(User user, OtpPurpose purpose, string? destinationEmail = null) => Task.FromResult("000000");
+        public Task<string> GenerateAndSendOtpAsync(IUserPrincipal user, OtpPurpose purpose, string? destinationEmail = null) => Task.FromResult("000000");
         public bool VerifyOtp(int userId, OtpPurpose purpose, string rawOtpCode) => true;
         public bool CanResendOtp(int userId, OtpPurpose purpose) => true;
     }

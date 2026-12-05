@@ -1,23 +1,26 @@
 using Fortress.Api.Middleware;
 using Fortress.Api.Services;
 using Fortress.Core.Interfaces;
-using Fortress.Data.Connection;
 using Fortress.Data.Repositories;
-using Fortress.Services.AccessControl;
+using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Modules.Module05_AccessControl;
+using Fortress.Modules.Module06_VaultManagement;
+using Fortress.Modules.Module07_FileManagement;
 using Fortress.Services.Audit;
 using Fortress.Services.Authentication;
 using Fortress.Services.Dashboards;
 using Fortress.Services.Email;
-using Fortress.Services.Files;
 using Fortress.Services.Otp;
 using Fortress.Services.Sharing;
 using Fortress.Services.Threat;
-using Fortress.Services.Vaults;
+using Fortress.Shared.Contracts;
+using Fortress.Shared.Database;
 using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers()
+    .AddApplicationPart(typeof(UsersController).Assembly)
     .AddJsonOptions(opts =>
     {
         opts.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
@@ -48,11 +51,15 @@ builder.Services.AddScoped<IOtpRepository, OtpRepository>();
 builder.Services.AddScoped<IShareRepository, ShareRepository>();
 builder.Services.AddScoped<IThreatRepository, ThreatRepository>();
 builder.Services.AddScoped<IAuditRepository, AuditRepository>();
-builder.Services.AddScoped<IUserSessionRepository, UserSessionRepository>();
+builder.Services.AddScoped<UserSessionRepository>();
+builder.Services.AddScoped<IUserSessionRepository>(sp => sp.GetRequiredService<UserSessionRepository>());
+builder.Services.AddScoped<IUserSessionRevoker>(sp => sp.GetRequiredService<UserSessionRepository>());
+builder.Services.AddScoped<ITopSecretSessionManager>(sp => sp.GetRequiredService<UserSessionRepository>());
 builder.Services.AddScoped<ISystemSettingRepository, SystemSettingRepository>();
 builder.Services.AddScoped<INotificationRepository, NotificationRepository>();
 builder.Services.AddScoped<IRoleRepository, RoleRepository>();
 builder.Services.AddScoped<IGuestInvitationRepository, GuestInvitationRepository>();
+builder.Services.AddScoped<IUserService, UserService>();
 
 // Core Security & Business Services
 builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
@@ -64,11 +71,12 @@ builder.Services.AddScoped<IThreatEngine, ThreatEngine>();
 builder.Services.AddScoped<IAccessGuard, AccessGuard>();
 builder.Services.AddScoped<AuthenticationService>();
 builder.Services.AddScoped<DashboardService>();
-builder.Services.AddScoped<VaultService>();
+builder.Services.AddScoped<IVaultService, VaultService>();
+builder.Services.AddScoped<VaultService>(sp => (VaultService)sp.GetRequiredService<IVaultService>());
 builder.Services.AddScoped<ShareService>();
 builder.Services.AddScoped<GuestService>();
 builder.Services.AddHostedService<ThreatDecayHostedService>();
-builder.Services.AddScoped<FileService>(sp =>
+builder.Services.AddScoped<IFileService>(sp =>
 {
     var env = sp.GetRequiredService<IWebHostEnvironment>();
     string configured = builder.Configuration["Storage:RootPath"] ?? "";
@@ -83,6 +91,7 @@ builder.Services.AddScoped<FileService>(sp =>
         sp.GetRequiredService<IThreatEngine>(),
         rootPath);
 });
+builder.Services.AddScoped<FileService>(sp => (FileService)sp.GetRequiredService<IFileService>());
 
 var app = builder.Build();
 
