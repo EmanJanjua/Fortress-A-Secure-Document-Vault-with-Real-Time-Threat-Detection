@@ -77,7 +77,7 @@ export function getThreatLevelMeta(score) {
   const s = Number(score || 0);
   if (s >= 70) return { label: "Critical", cls: "badge-danger", color: "#B42318" };
   if (s >= 40) return { label: "Suspicious", cls: "badge-warn", color: "#9A5506" };
-  if (s >= 12) return { label: "Early Warning (Proposed 12+)", cls: "badge-warn", color: "#B76E14" };
+  if (s >= 12) return { label: "Early Warning", cls: "badge-warn", color: "#B76E14" };
   return { label: "Normal", cls: "badge-success", color: "#1F7A4C" };
 }
 
@@ -88,11 +88,36 @@ export function formatBytes(bytes) {
   return `${(b / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function parseUtcDate(iso) {
+  if (!iso) return null;
+  if (iso instanceof Date) return iso;
+  let str = String(iso).trim();
+  // Database DATETIME2 columns store UTC (SYSUTCDATETIME); normalize missing 'Z' so JS never misreads UTC as local time.
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(str) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(str)) {
+    str = str.replace(" ", "T") + "Z";
+  }
+  const d = new Date(str);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export function formatPkt(iso) {
+  const d = parseUtcDate(iso);
+  if (!d) return iso ? String(iso) : "—";
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Karachi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true
+  }).formatToParts(d);
+  const get = type => parts.find(p => p.type === type)?.value || "";
+  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")} ${get("dayPeriod").toUpperCase()} PKT`;
+}
+
 export function formatUtc(iso) {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso);
-  return d.toISOString().replace("T", " ").slice(0, 16) + " UTC";
+  return formatPkt(iso);
 }
 
 export function showToast(message, type = "info") {
@@ -178,19 +203,18 @@ export function confirmDialog({ title, message, confirmLabel = "Confirm", onConf
 // Reusable Global Step-Up OTP Dialog (SENSITIVE_ACTION)
 export function promptStepUpOtpModal(reasonText, apiSendOtpFn) {
   return new Promise((resolve, reject) => {
-    let demoOtp = "482910";
     openModal({
       title: "Step-Up 2FA Verification Required",
       bodyHtml: `
         <div class="alert alert-warn" style="margin-bottom:12px;">
           <div>
             <strong>Security Check:</strong> ${esc(reasonText)}<br>
-            <span class="form-hint">Prototype Demo Code: <strong class="mono" id="stepup-demo-code">${demoOtp}</strong></span>
+            <span class="form-hint">A 6-digit verification code has been sent to your registered email inbox.</span>
           </div>
         </div>
         <div class="form-group">
-          <label class="form-label" for="stepup-otp-input">6-Digit SENSITIVE_ACTION OTP</label>
-          <input id="stepup-otp-input" class="form-control mono" maxlength="6" placeholder="Enter 6-digit code" value="${demoOtp}" />
+          <label class="form-label" for="stepup-otp-input">6-Digit Verification Code</label>
+          <input id="stepup-otp-input" class="form-control mono" maxlength="6" placeholder="Enter 6-digit code" value="" />
           <span class="form-error hidden" id="stepup-otp-err"></span>
         </div>
       `,
@@ -202,14 +226,7 @@ export function promptStepUpOtpModal(reasonText, apiSendOtpFn) {
       onMount: async () => {
         try {
           if (apiSendOtpFn) {
-            const res = await apiSendOtpFn();
-            if (res?.demoOtp) {
-              demoOtp = res.demoOtp;
-              const codeEl = document.getElementById("stepup-demo-code");
-              const inp = document.getElementById("stepup-otp-input");
-              if (codeEl) codeEl.textContent = demoOtp;
-              if (inp) inp.value = demoOtp;
-            }
+            await apiSendOtpFn();
           }
         } catch (err) {
           showToast(err.message, "warn");
@@ -217,13 +234,12 @@ export function promptStepUpOtpModal(reasonText, apiSendOtpFn) {
 
         document.getElementById("stepup-resend-btn")?.addEventListener("click", async () => {
           try {
-            const res = await apiSendOtpFn();
-            if (res?.demoOtp) {
-              demoOtp = res.demoOtp;
-              document.getElementById("stepup-demo-code").textContent = demoOtp;
-              document.getElementById("stepup-otp-input").value = demoOtp;
+            if (apiSendOtpFn) {
+              await apiSendOtpFn();
             }
-            showToast("New Step-Up OTP dispatched (Demo).", "info");
+            const inp = document.getElementById("stepup-otp-input");
+            if (inp) inp.value = "";
+            showToast("New Step-Up OTP sent to your email.", "info");
           } catch (err) {
             showToast(err.message, "warn");
           }

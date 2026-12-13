@@ -40,6 +40,7 @@ public class DashboardService
 
     public object GetOverviewForUser(User user)
     {
+        ExpireOverdueGuests();
         var allUsers = _userRepository.GetAll();
         var userPermissions = _userRepository.GetUserPermissions(user.UserId);
         bool isSecOrAudit = user.IsSystemAccount
@@ -51,11 +52,16 @@ public class DashboardService
             : _vaultRepository.GetAccessibleVaults(user.UserId);
 
         int totalVaultsCount = ExecuteCount("SELECT COUNT(*) FROM dbo.Vaults WHERE IsActive = 1;");
-        int totalFilesCount = ExecuteCount("SELECT COUNT(*) FROM dbo.Files WHERE Status = 'Active';");
+        int totalFilesCount = isSecOrAudit
+            ? ExecuteCount("SELECT COUNT(*) FROM dbo.Files WHERE Status = 'Active';")
+            : CountAccessibleFiles(accessibleVaults);
         int threatEvents24h = ExecuteCount("SELECT COUNT(*) FROM dbo.ThreatEvents WHERE CreatedAt >= DATEADD(HOUR, -24, SYSUTCDATETIME());");
         int auditEntriesCount = ExecuteCount("SELECT COUNT(*) FROM dbo.AuditLog;");
         int pendingNotificationsCount = ExecuteCount("SELECT COUNT(*) FROM dbo.EmailNotifications WHERE Status = 'Pending';");
-        int activeShareLinksCount = _shareRepository.GetActiveLinks().Count;
+        var activeLinks = _shareRepository.GetActiveLinks();
+        int activeShareLinksCount = (user.IsSystemAccount || user.RoleId == (int)UserRole.VaultManager || isSecOrAudit)
+            ? activeLinks.Count
+            : activeLinks.Count(l => l.CreatedBy == user.UserId);
 
         var recentLogs = isSecOrAudit
             ? _auditRepository.GetRecent(8)
@@ -145,6 +151,34 @@ public class DashboardService
             recentThreats,
             notifications
         };
+    }
+
+    private void ExpireOverdueGuests()
+    {
+        try
+        {
+            using var conn = _db.CreateAndOpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                UPDATE dbo.Users
+                SET Status = 'Expired',
+                    UpdatedAt = SYSUTCDATETIME()
+                WHERE RoleId = 5
+                  AND Status = 'Active'
+                  AND ExpiryDate IS NOT NULL
+                  AND ExpiryDate <= SYSUTCDATETIME();";
+            cmd.ExecuteNonQuery();
+        }
+        catch { }
+    }
+
+    private int CountAccessibleFiles(IReadOnlyList<Vault> accessibleVaults)
+    {
+        if (accessibleVaults.Count == 0)
+            return 0;
+
+        string idList = string.Join(",", accessibleVaults.Select(v => v.VaultId));
+        return ExecuteCount($"SELECT COUNT(*) FROM dbo.Files WHERE Status = 'Active' AND VaultId IN ({idList});");
     }
 
     private int ExecuteCount(string sql)

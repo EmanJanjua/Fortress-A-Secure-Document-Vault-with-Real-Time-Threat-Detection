@@ -7,6 +7,8 @@ using Fortress.Api.Middleware;
 using Fortress.Core.Interfaces;
 using Microsoft.AspNetCore.Mvc;
 
+using Fortress.Shared.Enums;
+
 namespace Fortress.Api.Controllers;
 
 [ApiController]
@@ -14,8 +16,13 @@ namespace Fortress.Api.Controllers;
 public class SessionsController : ControllerBase
 {
     private readonly IUserSessionRepository _sessionRepository;
+    private readonly IAuditLogger? _auditLogger;
 
-    public SessionsController(IUserSessionRepository sessionRepository) => _sessionRepository = sessionRepository;
+    public SessionsController(IUserSessionRepository sessionRepository, IAuditLogger? auditLogger = null)
+    {
+        _sessionRepository = sessionRepository;
+        _auditLogger = auditLogger;
+    }
 
     [HttpGet]
     public IActionResult GetMySessions()
@@ -49,9 +56,14 @@ public class SessionsController : ControllerBase
 
         var owned = _sessionRepository.GetByUserId(user.UserId).FirstOrDefault(s => s.SessionId == sessionId);
         if (owned == null && !user.IsSystemAccount)
+        {
+            _auditLogger?.Log(user.UserId, "SESSION_REVOKED", $"SessionId:{sessionId}", AuditResult.Denied, "Not session owner");
             return StatusCode(StatusCodes.Status403Forbidden, new ApiErrorResponse(403, "ACCESS_DENIED", "Cannot revoke another user's session."));
+        }
 
         _sessionRepository.RevokeSession(sessionId);
+        bool isOverride = owned == null && user.IsSystemAccount;
+        _auditLogger?.Log(user.UserId, "SESSION_REVOKED", $"SessionId:{sessionId}", AuditResult.Allowed, null, isOverride);
         return Ok(new { revoked = true });
     }
 }

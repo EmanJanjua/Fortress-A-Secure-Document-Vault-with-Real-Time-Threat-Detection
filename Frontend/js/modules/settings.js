@@ -128,19 +128,11 @@ async function renderSettingsPage(user) {
           <span class="badge badge-info">${esc(user.roleName)}</span>
         </div>
         <div class="setting-row">
-          <div class="setting-info"><div class="setting-title">API Connection Mode</div><div class="setting-desc">Switch between Prototype localStorage Mock and Live ASP.NET Core <code>Fortress.Api</code></div></div>
+          <div class="setting-info"><div class="setting-title">Backend API Endpoint</div><div class="setting-desc">Live ASP.NET Core <code>Fortress.Api</code> base URL</div></div>
           <div style="display:flex; gap:8px; align-items:center;">
-            <input id="st-api-url" class="form-control" style="max-width:210px;" value="${esc(api.getApiConfig().baseUrl)}" />
-            <select id="st-api-mode" class="form-select" style="max-width:130px;">
-              <option value="mock" ${api.getApiConfig().mode==="mock"?"selected":""}>Mock Demo</option>
-              <option value="live" ${api.getApiConfig().mode==="live"?"selected":""}>Live API</option>
-            </select>
+            <input id="st-api-url" class="form-control" style="max-width:240px;" value="${esc(api.getApiConfig().baseUrl)}" />
             <button type="button" class="btn btn-primary btn-sm" id="st-save-api">Apply</button>
           </div>
-        </div>
-        <div class="setting-row">
-          <div class="setting-info"><div class="setting-title">Prototype Demo Store</div><div class="setting-desc">Restore initial 18-table sample records</div></div>
-          <button type="button" class="btn btn-secondary btn-sm" id="st-reset-demo">Reset Demo Data</button>
         </div>
       `;
     } else if (activeTab === "security") {
@@ -149,14 +141,14 @@ async function renderSettingsPage(user) {
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-title">Account Password</div>
-            <div class="setting-desc">Protected via PBKDF2-HMAC-SHA512 (100,000 iterations). Reset requires a RESET OTP.</div>
+            <div class="setting-desc">Resetting your password requires email verification via a one-time code.</div>
           </div>
           <button type="button" class="btn btn-secondary" id="st-pw-reset">Reset Password (OTP)</button>
         </div>
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-title">Two-Factor Authentication (Email OTP)</div>
-            <div class="setting-desc">Mandatory 6-digit CSPRNG OTP on Login, Registration, and Top Secret / Share actions.</div>
+            <div class="setting-desc">6-digit email verification code required on Sign In, Registration, and sensitive vault actions.</div>
           </div>
           <span class="badge badge-success">Always Enforced</span>
         </div>
@@ -228,16 +220,9 @@ async function renderSettingsPage(user) {
     });
 
     document.getElementById("st-save-api")?.addEventListener("click", () => {
-      const m = document.getElementById("st-api-mode").value;
       const u = document.getElementById("st-api-url").value.trim();
-      api.setApiMode(m, u || null);
-      showToast(`API mode set to ${m === "live" ? "Live ASP.NET Core API" : "Mock Prototype"}. Please sign in cleanly for the active mode.`, "info");
-    });
-
-    document.getElementById("st-reset-demo")?.addEventListener("click", async () => {
-      await api.resetDemoData();
-      showToast("Demo data restored.", "success");
-      navigateTo("index.html");
+      api.setApiMode("live", u || null);
+      showToast("Live API URL updated.", "info");
     });
 
     document.getElementById("st-pw-reset")?.addEventListener("click", () => navigateTo("pages/auth/password-reset.html"));

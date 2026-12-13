@@ -1,13 +1,11 @@
-using Fortress.Shared.Contracts;
-using Fortress.Shared.Database;
-using Fortress.Shared.Models;
-using Fortress.Modules.Module01_UserRoleManagement;
 using Fortress.Api.DTOs;
 using Fortress.Api.Middleware;
-using Fortress.Shared.Enums;
-using Fortress.Shared.Exceptions;
 using Fortress.Core.Interfaces;
+using Fortress.Modules.Module01_UserRoleManagement;
 using Fortress.Services.Authentication;
+using Fortress.Shared.Contracts;
+using Fortress.Shared.Enums;
+using Fortress.Shared.Models;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Fortress.Api.Controllers;
@@ -21,19 +19,22 @@ public class AuthController : ControllerBase
     private readonly IOtpService _otpService;
     private readonly IUserSessionRepository _sessionRepository;
     private readonly IAuditLogger _auditLogger;
+    private readonly OtpChallengeTokenService _challengeTokens;
 
     public AuthController(
         AuthenticationService authService,
         IUserRepository userRepository,
         IOtpService otpService,
         IUserSessionRepository sessionRepository,
-        IAuditLogger auditLogger)
+        IAuditLogger auditLogger,
+        OtpChallengeTokenService? challengeTokens = null)
     {
         _authService = authService;
         _userRepository = userRepository;
         _otpService = otpService;
         _sessionRepository = sessionRepository;
         _auditLogger = auditLogger;
+        _challengeTokens = challengeTokens ?? new OtpChallengeTokenService();
     }
 
     [HttpPost("login")]
@@ -42,6 +43,7 @@ public class AuthController : ControllerBase
         string? ip = HttpContext.Connection.RemoteIpAddress?.ToString();
         string device = string.IsNullOrWhiteSpace(req.DeviceName) ? "WebBrowser" : req.DeviceName.Trim();
         var user = await _authService.InitiateLoginAsync(req.Email, req.Password, device, ip);
+        string challengeToken = _challengeTokens.IssueToken(user.UserId, OtpPurpose.LOGIN);
 
         return Ok(new
         {
@@ -50,6 +52,7 @@ public class AuthController : ControllerBase
             email = user.Email,
             purpose = OtpPurpose.LOGIN.ToString(),
             deviceName = device,
+            otpChallengeToken = challengeToken,
             message = "Credentials verified. A 6-digit login OTP has been dispatched."
         });
     }
@@ -74,16 +77,55 @@ public class AuthController : ControllerBase
         if (!Enum.TryParse<OtpPurpose>(req.Purpose ?? nameof(OtpPurpose.SENSITIVE_ACTION), true, out var purpose))
             throw new ArgumentException("Invalid OTP purpose.");
 
-        var currentUser = HttpContext.GetCurrentUser();
-        var targetUser = currentUser
-            ?? (req.UserId.HasValue ? _userRepository.GetById(req.UserId.Value) : null)
-            ?? (!string.IsNullOrWhiteSpace(req.Email) ? _userRepository.GetByEmail(req.Email) : null);
+        // 1. SENSITIVE_ACTION requires an authenticated session and always targets the caller only.
+        if (purpose == OtpPurpose.SENSITIVE_ACTION)
+        {
+            var currentUser = HttpContext.GetCurrentUser();
+            if (currentUser == null)
+                return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
 
-        if (targetUser == null)
-            return NotFound(new ApiErrorResponse(404, "NOT_FOUND", "Target user not found."));
+            await _otpService.GenerateAndSendOtpAsync(currentUser, OtpPurpose.SENSITIVE_ACTION);
+            return Ok(new { sent = true, purpose = purpose.ToString(), expiresInSeconds = 300 });
+        }
 
-        await _otpService.GenerateAndSendOtpAsync(targetUser, purpose);
-        return Ok(new { sent = true, purpose = purpose.ToString(), expiresInSeconds = 300 });
+        // 2. LOGIN resend requires a valid signed challenge token issued by POST /api/auth/login.
+        if (purpose == OtpPurpose.LOGIN)
+        {
+            var targetUser = ResolveTargetUser(req);
+            if (targetUser == null || !_challengeTokens.ValidateToken(req.OtpChallengeToken, targetUser.UserId, OtpPurpose.LOGIN))
+                return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Valid login challenge token is required to resend a login OTP."));
+
+            await _otpService.GenerateAndSendOtpAsync(targetUser, OtpPurpose.LOGIN);
+            return Ok(new { sent = true, purpose = purpose.ToString(), expiresInSeconds = 300 });
+        }
+
+        // 3. REGISTER / RESET return a uniform generic 200 response to prevent account enumeration.
+        if (purpose == OtpPurpose.REGISTER)
+        {
+            var targetUser = ResolveTargetUser(req);
+            if (targetUser != null && targetUser.Status == AccountStatus.PendingVerification && !targetUser.IsLocked() && !targetUser.IsExpired())
+            {
+                await _otpService.GenerateAndSendOtpAsync(targetUser, OtpPurpose.REGISTER);
+            }
+            return Ok(new
+            {
+                sent = true,
+                purpose = purpose.ToString(),
+                message = "If an eligible pending account exists, a verification code has been sent."
+            });
+        }
+
+        // OtpPurpose.RESET
+        if (!string.IsNullOrWhiteSpace(req.Email))
+        {
+            await _authService.InitiatePasswordResetAsync(req.Email);
+        }
+        return Ok(new
+        {
+            sent = true,
+            purpose = purpose.ToString(),
+            message = "If an eligible account exists, a password reset code has been sent."
+        });
     }
 
     [HttpPost("verify-otp")]
@@ -176,5 +218,16 @@ public class AuthController : ControllerBase
             _authService.LogoutSession(session, user);
         }
         return Ok(new { loggedOut = true });
+    }
+
+    private User? ResolveTargetUser(SendOtpRequest req)
+    {
+        if (req.UserId.HasValue)
+            return _userRepository.GetById(req.UserId.Value);
+
+        if (!string.IsNullOrWhiteSpace(req.Email))
+            return _userRepository.GetByEmail(req.Email);
+
+        return null;
     }
 }

@@ -73,7 +73,12 @@ public class ShareService
 
         _otpService.VerifyOtp(creator.UserId, OtpPurpose.SENSITIVE_ACTION, stepUpOtp);
 
-        // 3. Cryptographic token generation
+        // 3. Validate bounds & generate cryptographic token
+        if (durationMinutes <= 0 || durationMinutes > 60 * 24 * 30)
+            throw new ArgumentException("DurationMinutes must be between 1 minute and 30 days.", nameof(durationMinutes));
+        if (maxViews <= 0 || maxViews > 1000)
+            throw new ArgumentException("MaxViews must be between 1 and 1000.", nameof(maxViews));
+
         string rawToken = CryptoHelper.GenerateSharingToken();
         byte[] tokenHash = CryptoHelper.ComputeSha256(rawToken);
 
@@ -83,8 +88,8 @@ public class ShareService
             TokenHash = tokenHash,
             CreatedBy = creator.UserId,
             CreatedAt = DateTime.UtcNow,
-            ExpiresAt = DateTime.UtcNow.AddMinutes(Math.Max(1, durationMinutes)),
-            MaxViews = Math.Max(1, maxViews),
+            ExpiresAt = DateTime.UtcNow.AddMinutes(durationMinutes),
+            MaxViews = maxViews,
             ViewsUsed = 0,
             AllowDownload = allowDownload,
             RequiresOtp = requiresOtp,
@@ -155,9 +160,13 @@ public class ShareService
     {
         var link = _shareRepository.GetById(linkId) ?? throw new FortressException("Share link not found.");
         if (!user.IsSystemAccount && user.RoleId != (int)UserRole.VaultManager && link.CreatedBy != user.UserId)
+        {
+            _auditLogger.Log(user.UserId, "SHARE_LINK_REVOKED", $"LinkId:{linkId}", AuditResult.Denied, "Not link owner");
             throw new AccessDeniedException("Only the link creator, Vault Manager, or Super User can revoke this share link.", "FILE_SHARE", $"LinkId:{linkId}");
+        }
 
         _shareRepository.RevokeLink(linkId);
-        _auditLogger.Log(user.UserId, "SHARE_LINK_REVOKED", $"LinkId:{linkId}", AuditResult.Allowed);
+        bool isOverride = user.IsSystemAccount && link.CreatedBy != user.UserId;
+        _auditLogger.Log(user.UserId, "SHARE_LINK_REVOKED", $"LinkId:{linkId}", AuditResult.Allowed, null, isOverride);
     }
 }

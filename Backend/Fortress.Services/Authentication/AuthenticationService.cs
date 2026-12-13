@@ -2,6 +2,7 @@ using Fortress.Shared.Contracts;
 using Fortress.Shared.Database;
 using Fortress.Shared.Models;
 using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Shared.Constants;
 using Fortress.Shared.Enums;
 using Fortress.Shared.Exceptions;
 using Fortress.Shared.Utilities;
@@ -18,6 +19,7 @@ public class AuthenticationService
     private readonly IAuditLogger _auditLogger;
     private readonly IUserSessionRepository? _sessionRepository;
     private readonly ISystemSettingRepository? _settingRepository;
+    private readonly DatabaseConnection? _db;
 
     private const int DefaultMaxFailedLogins = 5;
     private const int DefaultCooldownMinutes = 15;
@@ -29,7 +31,8 @@ public class AuthenticationService
         IThreatEngine threatEngine,
         IAuditLogger auditLogger,
         IUserSessionRepository? sessionRepository = null,
-        ISystemSettingRepository? settingRepository = null)
+        ISystemSettingRepository? settingRepository = null,
+        DatabaseConnection? db = null)
     {
         _userRepository = userRepository ?? throw new ArgumentNullException(nameof(userRepository));
         _otpService = otpService ?? throw new ArgumentNullException(nameof(otpService));
@@ -37,6 +40,7 @@ public class AuthenticationService
         _auditLogger = auditLogger ?? throw new ArgumentNullException(nameof(auditLogger));
         _sessionRepository = sessionRepository;
         _settingRepository = settingRepository;
+        _db = db;
     }
 
     /// <summary>
@@ -44,27 +48,36 @@ public class AuthenticationService
     /// </summary>
     public async Task<User> RegisterAsync(string fullName, string email, string password, int roleId = (int)UserRole.Member)
     {
-        if (string.IsNullOrWhiteSpace(fullName)) throw new ArgumentException("Full name is required.", nameof(fullName));
-        if (string.IsNullOrWhiteSpace(email)) throw new ArgumentException("Email is required.", nameof(email));
-        if (string.IsNullOrWhiteSpace(password) || password.Length < 8)
-            throw new ArgumentException("Password must be at least 8 characters long.", nameof(password));
+        ValidateRegistrationInputs(fullName, email, password);
 
         string normalizedEmail = email.Trim().ToUpperInvariant();
-        if (_userRepository.GetByEmail(normalizedEmail) != null)
+        var existingUser = _userRepository.GetByEmail(normalizedEmail);
+        if (existingUser != null)
         {
-            throw new FortressException("An account with this email address is already registered.");
+            if (existingUser.Status != AccountStatus.PendingVerification)
+            {
+                throw new FortressException("An account with this email address is already registered.");
+            }
+
+            // Allow unverified pending registrations to update details and resend a fresh REGISTER OTP.
+            var refreshed = CreateSaltedCredentials(password);
+            existingUser.FullName = fullName.Trim();
+            _userRepository.Update(existingUser);
+            _userRepository.UpdatePassword(existingUser.UserId, refreshed.PasswordHash, refreshed.Salt);
+            await _otpService.GenerateAndSendOtpAsync(existingUser, OtpPurpose.REGISTER);
+            _auditLogger.Log(existingUser.UserId, "USER_REGISTER_RESEND", email, AuditResult.Allowed, "DesktopClient");
+            return existingUser;
         }
 
-        byte[] salt = CryptoHelper.GenerateSalt(32);
-        byte[] hash = CryptoHelper.HashPassword(password, salt);
+        var credentials = CreateSaltedCredentials(password);
 
         var newUser = new Member
         {
             FullName = fullName.Trim(),
             Email = email.Trim(),
             EmailNormalized = normalizedEmail,
-            PasswordHash = hash,
-            Salt = salt,
+            PasswordHash = credentials.PasswordHash,
+            Salt = credentials.Salt,
             RoleId = roleId,
             Status = AccountStatus.PendingVerification,
             ThreatScore = 0,
@@ -146,16 +159,18 @@ public class AuthenticationService
 
         if (user.Status == AccountStatus.PendingVerification)
         {
+            _auditLogger.Log(user.UserId, "LOGIN_BLOCKED_PENDING", email, AuditResult.Denied, deviceName);
             throw new FortressException("Account pending email verification. Please verify your registration OTP first.");
         }
 
         if (user.IsExpired())
         {
             _userRepository.UpdateStatus(user.UserId, AccountStatus.Expired.ToString());
+            _auditLogger.Log(user.UserId, "LOGIN_BLOCKED_EXPIRED", email, AuditResult.Denied, deviceName);
             throw new FortressException("Temporary guest account has expired.");
         }
 
-        // Verify password using PBKDF2 constant-time check
+        // Verify password using constant-time PBKDF2 helper
         bool passwordValid = CryptoHelper.VerifyPassword(password, user.PasswordHash, user.Salt);
 
         if (!passwordValid)
@@ -181,10 +196,16 @@ public class AuthenticationService
         }
 
         // Check for unusual hour (before 6 AM or after 11 PM)
-        int currentHour = DateTime.UtcNow.Hour;
-        if (currentHour < 6 || currentHour > 23)
+        DateTime utcNow = DateTime.UtcNow;
+        if (IsUnusualHour(utcNow))
         {
-            _threatEngine.RecordEvent(user.UserId, "UNUSUAL_HOUR", $"Login at hour {currentHour} UTC");
+            _threatEngine.RecordEvent(user.UserId, "UNUSUAL_HOUR", $"Login at hour {utcNow.Hour} UTC");
+        }
+
+        // Check if user is logging in from a new device (after already having prior successful logins)
+        if (IsUnrecognizedDevice(user.UserId, deviceName))
+        {
+            _threatEngine.RecordEvent(user.UserId, "NEW_DEVICE", $"Login from unrecognized device: {deviceName}");
         }
 
         // Password verified -> Send 2FA Login OTP to user's real email
@@ -281,20 +302,18 @@ public class AuthenticationService
     /// </summary>
     public void CompletePasswordReset(string email, string otpCode, string newPassword)
     {
-        if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 8)
-            throw new ArgumentException("New password must be at least 8 characters long.");
+        ValidateNewPassword(newPassword);
 
         var user = _userRepository.GetByEmail(email);
         if (user == null) throw new FortressException("User not found.");
 
         _otpService.VerifyOtp(user.UserId, OtpPurpose.RESET, otpCode);
 
-        byte[] newSalt = CryptoHelper.GenerateSalt(32);
-        byte[] newHash = CryptoHelper.HashPassword(newPassword, newSalt);
+        var credentials = CreateSaltedCredentials(newPassword);
 
-        user.PasswordHash = newHash;
-        user.Salt = newSalt;
-        _userRepository.UpdatePassword(user.UserId, newHash, newSalt);
+        user.PasswordHash = credentials.PasswordHash;
+        user.Salt = credentials.Salt;
+        _userRepository.UpdatePassword(user.UserId, credentials.PasswordHash, credentials.Salt);
         _userRepository.UpdateFailedLoginState(user.UserId, 0, null);
         _sessionRepository?.RevokeAllForUser(user.UserId);
 
@@ -304,8 +323,54 @@ public class AuthenticationService
     private int GetIntSetting(string key, int fallback)
     {
         var setting = _settingRepository?.GetByKey(key);
-        return setting != null && int.TryParse(setting.SettingValue, out int parsed) && parsed > 0
-            ? parsed
-            : fallback;
+        return int.TryParse(setting?.SettingValue?.Trim(), out int parsed) && parsed > 0 ? parsed : fallback;
+    }
+
+    private static void ValidateRegistrationInputs(string fullName, string email, string password)
+    {
+        if (string.IsNullOrWhiteSpace(fullName))
+            throw new ArgumentException("Full name is required.", nameof(fullName));
+        if (string.IsNullOrWhiteSpace(email) || !email.Contains('@') || !email.Contains('.'))
+            throw new ArgumentException("A valid email address is required.", nameof(email));
+        ValidateNewPassword(password);
+    }
+
+    private static void ValidateNewPassword(string password)
+    {
+        if (string.IsNullOrWhiteSpace(password) || password.Length < SecurityDefaults.MinimumPasswordLength)
+            throw new ArgumentException($"Password must be at least {SecurityDefaults.MinimumPasswordLength} characters long.", nameof(password));
+    }
+
+    private static (byte[] PasswordHash, byte[] Salt) CreateSaltedCredentials(string password)
+    {
+        ValidateNewPassword(password);
+        byte[] salt = CryptoHelper.GenerateSalt(32);
+        byte[] hash = CryptoHelper.HashPassword(password, salt);
+        return (hash, salt);
+    }
+
+    private static bool IsUnusualHour(DateTime utcNow) => utcNow.Hour < 6 || utcNow.Hour > 23;
+
+    private bool IsUnrecognizedDevice(int userId, string? deviceName)
+    {
+        if (_db == null || string.IsNullOrWhiteSpace(deviceName))
+            return false;
+
+        try
+        {
+            using var conn = _db.CreateAndOpenConnection();
+            using var priorCmd = conn.CreateCommand();
+            priorCmd.CommandText = "SELECT COUNT(*) FROM dbo.LoginAttempts WHERE UserId = @UserId AND Success = 1;";
+            priorCmd.Parameters.AddWithValue("@UserId", userId);
+            if (Convert.ToInt32(priorCmd.ExecuteScalar() ?? 0) == 0)
+                return false;
+
+            using var deviceCmd = conn.CreateCommand();
+            deviceCmd.CommandText = "SELECT COUNT(*) FROM dbo.LoginAttempts WHERE UserId = @UserId AND Success = 1 AND DeviceName = @DeviceName;";
+            deviceCmd.Parameters.AddWithValue("@UserId", userId);
+            deviceCmd.Parameters.AddWithValue("@DeviceName", deviceName.Trim());
+            return Convert.ToInt32(deviceCmd.ExecuteScalar() ?? 0) == 0;
+        }
+        catch { return false; }
     }
 }

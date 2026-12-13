@@ -62,11 +62,30 @@ builder.Services.AddScoped<IGuestInvitationRepository, GuestInvitationRepository
 builder.Services.AddScoped<IUserService, UserService>();
 
 // Core Security & Business Services
-builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
+builder.Services.AddSingleton(sp => EmailOptions.FromConfiguration(builder.Configuration));
+builder.Services.AddSingleton<IRichEmailSender>(sp =>
+{
+    bool isDev = sp.GetRequiredService<IWebHostEnvironment>().IsDevelopment();
+    return new SmtpEmailSender(builder.Configuration, isDev);
+});
+builder.Services.AddSingleton<IEmailSender>(sp => sp.GetRequiredService<IRichEmailSender>());
+builder.Services.AddSingleton<OtpChallengeTokenService>();
 builder.Services.AddScoped<AuditLogger>();
 builder.Services.AddScoped<IAuditLogger>(sp => sp.GetRequiredService<AuditLogger>());
 builder.Services.AddScoped<IAuditVerifier>(sp => sp.GetRequiredService<AuditLogger>());
-builder.Services.AddScoped<IOtpService, OtpService>();
+builder.Services.AddScoped<IOtpService>(sp =>
+{
+    bool allowAnyCodeForPreview = sp.GetRequiredService<IWebHostEnvironment>().IsDevelopment()
+        && builder.Configuration.GetValue<bool>("Otp:AllowAnyCodeForPreview");
+
+    return new OtpService(
+        sp.GetRequiredService<IOtpRepository>(),
+        sp.GetRequiredService<IEmailSender>(),
+        sp.GetService<ISystemSettingRepository>(),
+        sp.GetService<INotificationRepository>(),
+        sp.GetService<IAuditLogger>(),
+        allowAnyCodeForPreview);
+});
 builder.Services.AddScoped<IThreatEngine, ThreatEngine>();
 builder.Services.AddScoped<IAccessGuard, AccessGuard>();
 builder.Services.AddScoped<AuthenticationService>();
@@ -89,7 +108,8 @@ builder.Services.AddScoped<IFileService>(sp =>
         sp.GetRequiredService<IAccessGuard>(),
         sp.GetRequiredService<IAuditLogger>(),
         sp.GetRequiredService<IThreatEngine>(),
-        rootPath);
+        rootPath,
+        sp.GetRequiredService<DatabaseConnection>());
 });
 builder.Services.AddScoped<FileService>(sp => (FileService)sp.GetRequiredService<IFileService>());
 

@@ -1,10 +1,8 @@
-using Fortress.Shared.Contracts;
-using Fortress.Shared.Database;
-using Fortress.Shared.Models;
-using Fortress.Modules.Module01_UserRoleManagement;
-using Fortress.Api.DTOs;
 using Fortress.Api.Middleware;
 using Fortress.Core.Interfaces;
+using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Shared.Constants;
+using Fortress.Shared.Models;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Fortress.Api.Controllers;
@@ -14,12 +12,12 @@ namespace Fortress.Api.Controllers;
 public class NotificationsController : ControllerBase
 {
     private readonly INotificationRepository _notificationRepository;
-    private readonly IAccessGuard _accessGuard;
+    private readonly IUserRepository _userRepository;
 
-    public NotificationsController(INotificationRepository notificationRepository, IAccessGuard accessGuard)
+    public NotificationsController(INotificationRepository notificationRepository, IUserRepository userRepository)
     {
         _notificationRepository = notificationRepository;
-        _accessGuard = accessGuard;
+        _userRepository = userRepository;
     }
 
     [HttpGet]
@@ -28,7 +26,11 @@ public class NotificationsController : ControllerBase
         var user = HttpContext.GetCurrentUser();
         if (user == null) return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
 
-        bool canViewGlobal = user.IsSystemAccount || _accessGuard.Check(user, "THREAT_VIEW", "Notifications:Global");
+        // Check permission directly so regular users opening Notifications are not marked as ACCESS_DENIED
+        var permissions = _userRepository.GetUserPermissions(user.UserId);
+        bool canViewGlobal = user.IsSystemAccount
+            || permissions.Contains(PermissionCodes.ThreatView, StringComparer.OrdinalIgnoreCase);
+
         var list = canViewGlobal
             ? _notificationRepository.GetAllRecent(100)
             : _notificationRepository.GetByUserId(user.UserId, 100);

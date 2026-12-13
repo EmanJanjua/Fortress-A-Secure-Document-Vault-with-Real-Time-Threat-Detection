@@ -39,6 +39,30 @@ public class NotificationRepository : BaseRepository, INotificationRepository
         return id;
     }
 
+    public void UpdateStatus(int notificationId, string status, DateTime? sentAt = null, string? errorMessage = null)
+    {
+        const string sql = @"
+            UPDATE dbo.EmailNotifications
+            SET Status = @Status,
+                SentAt = CASE WHEN @Status = 'Sent' THEN COALESCE(@SentAt, SYSUTCDATETIME()) ELSE SentAt END,
+                ErrorMessage = @ErrorMessage
+            WHERE NotificationId = @NotificationId;";
+
+        string? safeError = string.IsNullOrWhiteSpace(errorMessage)
+            ? null
+            : (errorMessage.Length <= 500 ? errorMessage : errorMessage[..500]);
+
+        var p = new[]
+        {
+            new SqlParameter("@NotificationId", SqlDbType.Int) { Value = notificationId },
+            new SqlParameter("@Status", SqlDbType.NVarChar, 20) { Value = status },
+            new SqlParameter("@SentAt", SqlDbType.DateTime2) { Value = (object?)sentAt ?? DBNull.Value },
+            new SqlParameter("@ErrorMessage", SqlDbType.NVarChar, 500) { Value = (object?)safeError ?? DBNull.Value }
+        };
+
+        ExecuteNonQuery(sql, p);
+    }
+
     public IReadOnlyList<EmailNotification> GetAllRecent(int count = 100)
     {
         string sql = $"SELECT TOP ({count}) * FROM dbo.EmailNotifications ORDER BY CreatedAt DESC;";

@@ -1,10 +1,11 @@
-using Fortress.Shared.Contracts;
-using Fortress.Shared.Database;
-using Fortress.Shared.Models;
-using Fortress.Modules.Module01_UserRoleManagement;
-using Fortress.Shared.Enums;
+using System.Net;
 using Fortress.Core.Interfaces;
 using Fortress.Core.Models.Domain;
+using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Services.Email;
+using Fortress.Shared.Constants;
+using Fortress.Shared.Contracts;
+using Fortress.Shared.Enums;
 
 namespace Fortress.Services.Threat;
 
@@ -62,7 +63,7 @@ public class ThreatEngine : IThreatEngine
         _auditLogger.Log(userId, "THREAT_EVENT_RECORDED", $"{eventType} (+{points} pts) -> Total: {newScore}", AuditResult.Allowed);
 
         // Check if critical threshold reached -> Auto-lock, revoke active sessions, and alert Super User
-        if (newScore >= CriticalThreshold && !user.IsSystemAccount && !user.IsLocked())
+        if (newScore >= SecurityDefaults.CriticalThreatLimit && !user.IsSystemAccount && !user.IsLocked())
         {
             string reason = $"ThreatScore {newScore} crossed critical threshold ({eventType})";
             _userRepository.LockUser(userId, reason);
@@ -92,8 +93,8 @@ public class ThreatEngine : IThreatEngine
 
     public ThreatLevel GetThreatLevel(int threatScore) => threatScore switch
     {
-        >= CriticalThreshold => ThreatLevel.Critical,
-        >= SuspiciousThreshold => ThreatLevel.Suspicious,
+        >= SecurityDefaults.CriticalThreatLimit => ThreatLevel.Critical,
+        >= SecurityDefaults.SuspiciousThreatLimit => ThreatLevel.Suspicious,
         _ => ThreatLevel.Normal
     };
 
@@ -103,29 +104,62 @@ public class ThreatEngine : IThreatEngine
         {
             var allUsers = _userRepository.GetAll();
             var superUser = allUsers.FirstOrDefault(u => u.RoleId == (int)UserRole.SuperUser || u.IsSystemAccount);
-            if (superUser != null)
+            if (superUser == null) return;
+
+            string subject = EmailSecurityHelper.SanitizeHeaderValue($"Fortress Security Alert: Account Locked ({WebUtility.HtmlEncode(lockedUser.Email)})");
+            int? notifId = _notificationRepository?.Insert(new EmailNotification
             {
-                _notificationRepository?.Insert(new EmailNotification
+                UserId = superUser.UserId,
+                Email = superUser.Email,
+                NotificationType = "SECURITY_ALERT",
+                Subject = subject,
+                Status = "Pending"
+            });
+
+            string alertReason = $"Critical threat score accumulated ({threatScore}/100) triggered by event: {triggeringEvent}";
+            string idempotencyKey = $"security-alert:{lockedUser.UserId}:{threatScore}:{DateTime.UtcNow:yyyyMMddHHmm}";
+
+            EmailSendResult result;
+            try
+            {
+                if (_emailSender is IRichEmailSender richSender)
                 {
-                    UserId = superUser.UserId,
-                    Email = superUser.Email,
-                    NotificationType = "SECURITY_ALERT",
-                    Subject = $"[CRITICAL SECURITY ALERT] Account Locked: {lockedUser.Email}",
-                    Status = "Sent",
-                    SentAt = DateTime.UtcNow
-                });
-                _emailSender.SendSecurityAlertAsync(
-                    superUser.Email,
-                    superUser.FullName,
-                    lockedUser.Email,
-                    $"Critical threat score accumulated ({threatScore}/100) triggered by event: {triggeringEvent}",
-                    threatScore
-                ).GetAwaiter().GetResult();
+                    result = richSender
+                        .SendSecurityAlertWithResultAsync(superUser.Email, superUser.FullName, lockedUser.Email, alertReason, threatScore, idempotencyKey)
+                        .GetAwaiter()
+                        .GetResult();
+                }
+                else
+                {
+                    _emailSender
+                        .SendSecurityAlertAsync(superUser.Email, superUser.FullName, lockedUser.Email, alertReason, threatScore)
+                        .GetAwaiter()
+                        .GetResult();
+                    result = new EmailSendResult(true);
+                }
+            }
+            catch (Exception ex)
+            {
+                result = new EmailSendResult(false, null, EmailSecurityHelper.TruncateError(ex.Message));
+            }
+
+            if (notifId.HasValue)
+            {
+                _notificationRepository?.UpdateStatus(
+                    notifId.Value,
+                    result.Succeeded ? "Sent" : "Failed",
+                    result.Succeeded ? DateTime.UtcNow : null,
+                    result.ErrorMessage);
+            }
+
+            if (!result.Succeeded)
+            {
+                _auditLogger.Log(superUser.UserId, "EMAIL_DELIVERY_FAILED", $"SECURITY_ALERT|{result.ErrorMessage}", AuditResult.Denied);
             }
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[ALERT WARNING] Could not send SuperUser alert email: {ex.Message}");
+            Console.WriteLine($"[ALERT WARNING] Could not schedule SuperUser alert email: {ex.Message}");
         }
     }
 }

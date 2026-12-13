@@ -22,17 +22,20 @@ public class ShareLinksController : ControllerBase
     private readonly IFileRepository _fileRepository;
     private readonly IVaultRepository _vaultRepository;
     private readonly IGuestInvitationRepository _invitationRepository;
+    private readonly IUserRepository? _userRepository;
 
     public ShareLinksController(
         ShareService shareService,
         IFileRepository fileRepository,
         IVaultRepository vaultRepository,
-        IGuestInvitationRepository invitationRepository)
+        IGuestInvitationRepository invitationRepository,
+        IUserRepository? userRepository = null)
     {
         _shareService = shareService;
         _fileRepository = fileRepository;
         _vaultRepository = vaultRepository;
         _invitationRepository = invitationRepository;
+        _userRepository = userRepository;
     }
 
     [HttpGet]
@@ -106,6 +109,7 @@ public class ShareLinksController : ControllerBase
     {
         var file = _fileRepository.GetById(l.FileId);
         var vault = file != null ? _vaultRepository.GetById(file.VaultId) : null;
+        var creator = _userRepository?.GetById(l.CreatedBy);
         string computedStatus = l.IsRevoked
             ? "Revoked"
             : l.ExpiresAt <= DateTime.UtcNow
@@ -121,6 +125,7 @@ public class ShareLinksController : ControllerBase
             fileName = file?.FileName ?? "Unknown",
             vaultName = vault?.Name ?? "Unknown",
             l.CreatedBy,
+            createdByName = creator?.FullName ?? $"User #{l.CreatedBy}",
             l.CreatedAt,
             l.ExpiresAt,
             l.MaxViews,

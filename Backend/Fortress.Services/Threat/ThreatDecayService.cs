@@ -78,7 +78,7 @@ public class ThreatDecayService : IDisposable
                 $"Decayed {decayedCount} accounts by {decayPoints} points",
                 AuditResult.Allowed,
                 "ThreatDecayWorker",
-                true);
+                isOverride: false);
         }
 
         return decayedCount;

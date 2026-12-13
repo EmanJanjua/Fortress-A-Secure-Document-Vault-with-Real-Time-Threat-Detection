@@ -31,6 +31,10 @@ public class ThreatDecayHostedService : BackgroundService
                 using var scope = _scopeFactory.CreateScope();
                 var db = scope.ServiceProvider.GetRequiredService<DatabaseConnection>();
                 var auditLogger = scope.ServiceProvider.GetRequiredService<IAuditLogger>();
+
+                // Mark overdue Guest accounts as Expired automatically
+                ExpireOverdueGuests(db);
+
                 using var decay = new ThreatDecayService(db, auditLogger, autoStart: false);
                 int count = decay.DecayAllEligibleUsers(5, 60);
                 if (count > 0)
@@ -41,5 +45,24 @@ public class ThreatDecayHostedService : BackgroundService
                 _logger.LogWarning(ex, "ThreatDecayHostedService cycle skipped due to error.");
             }
         }
+    }
+
+    private static void ExpireOverdueGuests(DatabaseConnection db)
+    {
+        try
+        {
+            using var conn = db.CreateAndOpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                UPDATE dbo.Users
+                SET Status = 'Expired',
+                    UpdatedAt = SYSUTCDATETIME()
+                WHERE RoleId = 5
+                  AND Status = 'Active'
+                  AND ExpiryDate IS NOT NULL
+                  AND ExpiryDate <= SYSUTCDATETIME();";
+            cmd.ExecuteNonQuery();
+        }
+        catch { }
     }
 }

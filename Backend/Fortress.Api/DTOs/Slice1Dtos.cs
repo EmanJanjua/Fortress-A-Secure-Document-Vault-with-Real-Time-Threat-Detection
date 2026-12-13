@@ -4,7 +4,7 @@ public record LoginRequest(string Email, string Password, string? DeviceName);
 
 public record RegisterRequest(string FullName, string Email, string Password);
 
-public record SendOtpRequest(string? Purpose, int? UserId, string? Email);
+public record SendOtpRequest(string? Purpose, int? UserId, string? Email, string? OtpChallengeToken = null);
 
 public record VerifyOtpRequest(int? UserId, string? Email, string OtpCode, string Purpose, string? DeviceName, int? VaultId);
 

@@ -35,18 +35,7 @@ export function renderDesktopChrome({ user, title, subtitle = "", backFallback =
         `).join("")}
       </nav>
       <div class="sidebar-footer">
-        <div class="demo-chip">Prototype Demo Mode</div>
-        <div style="margin-top:8px; display:flex; flex-direction:column; gap:5px;">
-          <label for="demo-role-switch" class="form-hint" style="font-weight:600;">Switch Demo Role:</label>
-          <select id="demo-role-switch" class="form-select" style="padding:5px 8px; font-size:12px;">
-            <option value="1" ${user.roleId === 1 ? "selected" : ""}>1. Super User</option>
-            <option value="2" ${user.roleId === 2 ? "selected" : ""}>2. Security Admin</option>
-            <option value="3" ${user.roleId === 3 ? "selected" : ""}>3. Vault Manager</option>
-            <option value="4" ${user.roleId === 4 ? "selected" : ""}>4. Member</option>
-            <option value="5" ${user.roleId === 5 ? "selected" : ""}>5. Guest</option>
-            <option value="6" ${user.roleId === 6 ? "selected" : ""}>6. Auditor</option>
-          </select>
-        </div>
+        <span class="badge badge-info">Authenticated Session</span>
       </div>
     </aside>
   `;
@@ -101,24 +90,6 @@ export function renderDesktopChrome({ user, title, subtitle = "", backFallback =
   document.getElementById("global-logout-btn")?.addEventListener("click", async () => {
     await api.logout();
     navigateTo("pages/auth/login.html");
-  });
-
-  document.getElementById("demo-role-switch")?.addEventListener("change", async e => {
-    const newRoleId = Number(e.target.value);
-    try {
-      await api.demoQuickSwitchRole(newRoleId);
-      const homes = {
-        1: "pages/dashboards/superuser-dashboard.html",
-        2: "pages/dashboards/security-admin-dashboard.html",
-        3: "pages/dashboards/vault-manager-dashboard.html",
-        4: "pages/dashboards/member-dashboard.html",
-        5: "pages/dashboards/guest-dashboard.html",
-        6: "pages/dashboards/auditor-dashboard.html"
-      };
-      navigateTo(homes[newRoleId]);
-    } catch (err) {
-      showToast(err.message, "danger");
-    }
   });
 
   loadNotificationBadgeAndDrawer();

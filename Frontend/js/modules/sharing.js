@@ -37,10 +37,10 @@ async function renderShareLinks(user) {
         <div class="toolbar-filters">
           <select id="sl-filter" class="form-select" style="width:180px;">
             <option value="">All Link States</option>
-            <option value="Active" ${filterStatus==="Active"?"selected":""}>Active</option>
-            <option value="Expired" ${filterStatus==="Expired"?"selected":""}>Expired</option>
-            <option value="Exhausted" ${filterStatus==="Exhausted"?"selected":""}>Exhausted</option>
-            <option value="Revoked" ${filterStatus==="Revoked"?"selected":""}>Revoked</option>
+            <option value="Active" ${filterStatus === "Active" ? "selected" : ""}>Active</option>
+            <option value="Expired" ${filterStatus === "Expired" ? "selected" : ""}>Expired</option>
+            <option value="Exhausted" ${filterStatus === "Exhausted" ? "selected" : ""}>Exhausted</option>
+            <option value="Revoked" ${filterStatus === "Revoked" ? "selected" : ""}>Revoked</option>
           </select>
         </div>
         <button type="button" class="btn btn-primary" id="sl-create-btn">+ Create Share Link (OTP)</button>
@@ -69,7 +69,7 @@ async function renderShareLinks(user) {
                 <td>
                   <div class="table-actions">
                     <button type="button" class="btn btn-ghost btn-sm" data-sl-details="${l.linkId}">Details</button>
-                    <button type="button" class="btn btn-secondary btn-sm" data-sl-open="${esc(l.rawToken)}">Open Portal</button>
+                    ${l.rawToken ? `<button type="button" class="btn btn-secondary btn-sm" data-sl-open="${esc(l.rawToken)}">Open Portal</button>` : ""}
                     ${l.computedStatus === "Active" ? `<button type="button" class="btn btn-ghost btn-sm" data-sl-revoke="${l.linkId}">Revoke</button>` : ""}
                   </div>
                 </td>
@@ -115,7 +115,7 @@ async function openCreateShareModal(user, preFileId, onDone) {
   for (const v of vaults) {
     if (v.classification === "TopSecret" && !user.isSystemAccount) continue;
     try {
-      const files = await api.getVaultFiles(v.vaultId, "000000");
+      const files = await api.getVaultFiles(v.vaultId, null);
       files.forEach(f => fileOptions.push({ ...f, vaultName: v.name }));
     } catch { /* skip non-viewable */ }
   }
@@ -131,7 +131,7 @@ async function openCreateShareModal(user, preFileId, onDone) {
       <div class="form-group">
         <label class="form-label" for="cs-file">Select Document</label>
         <select id="cs-file" class="form-select">
-          ${fileOptions.map(f => `<option value="${f.fileId}" ${f.fileId===preFileId?"selected":""}>${esc(f.fileName)} (${esc(f.vaultName)})</option>`).join("")}
+          ${fileOptions.map(f => `<option value="${f.fileId}" ${f.fileId === preFileId ? "selected" : ""}>${esc(f.fileName)} (${esc(f.vaultName)})</option>`).join("")}
         </select>
       </div>
       <div class="grid-2">
@@ -206,7 +206,7 @@ function openShareDetailsModal(link) {
         <div><span class="text-muted">Views Used:</span> ${link.viewsUsed} / ${link.maxViews} (${link.viewsRemaining} remaining)</div>
         <div><span class="text-muted">Created:</span> ${formatUtc(link.createdAt)}</div>
         <div><span class="text-muted">Expires:</span> ${formatUtc(link.expiresAt)}</div>
-        <div><span class="text-muted">Token (Demo):</span> <code class="mono">${esc(link.rawToken)}</code></div>
+        <div><span class="text-muted">Share Token:</span> <code class="mono">${esc(link.rawToken || "Hashed in storage (shown once on creation)")}</code></div>
       </div>
     `,
     footerHtml: `<button type="button" class="btn btn-primary" id="sld-close">Close</button>`,

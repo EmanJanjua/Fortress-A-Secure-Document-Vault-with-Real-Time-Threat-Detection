@@ -53,15 +53,28 @@ public class SettingsController : ControllerBase
         var existing = _settingRepository.GetByKey(key);
         if (existing == null) return NotFound(new ApiErrorResponse(404, "NOT_FOUND", "Setting key not found."));
 
-        if (string.IsNullOrWhiteSpace(req.Value))
-            throw new ArgumentException("Setting value cannot be empty.");
-
-        if (!int.TryParse(req.Value.Trim(), out int numVal) || numVal <= 0)
-            throw new ArgumentException("Setting value must be a positive integer.");
+        int numVal = ValidateSettingValue(key, req.Value);
 
         _settingRepository.UpsertSetting(key, numVal.ToString(), existing.Description);
-        _auditLogger.Log(user.UserId, "SYSTEM_SETTING_UPDATED", $"{key}={numVal}", AuditResult.Allowed, "WebApi", true);
+        _auditLogger.Log(user.UserId, "SYSTEM_SETTING_UPDATED", $"{key}={numVal}", AuditResult.Allowed, "WebApi", isOverride: false);
 
         return Ok(_settingRepository.GetByKey(key));
+    }
+
+    private static int ValidateSettingValue(string key, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+            throw new ArgumentException("Setting key cannot be empty.", nameof(key));
+
+        if (string.IsNullOrWhiteSpace(value))
+            throw new ArgumentException("Setting value cannot be empty.", nameof(value));
+
+        if (!int.TryParse(value.Trim(), out int numericValue) || numericValue <= 0)
+            throw new ArgumentException("Setting value must be a positive whole number.", nameof(value));
+
+        if (key.Equals("THREAT_CRITICAL_LIMIT", StringComparison.OrdinalIgnoreCase) && numericValue > 100)
+            throw new ArgumentException("THREAT_CRITICAL_LIMIT cannot exceed 100.", nameof(value));
+
+        return numericValue;
     }
 }

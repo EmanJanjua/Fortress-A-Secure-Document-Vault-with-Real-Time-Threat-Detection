@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Shared File Access — Fortress Vault</title>
+  <title>Shared Document — Fortress</title>
   <link rel="stylesheet" href="../../css/reset.css" />
   <link rel="stylesheet" href="../../css/theme.css" />
   <link rel="stylesheet" href="../../css/components.css" />
@@ -11,35 +11,35 @@
   <link rel="stylesheet" href="../../css/pages/auth.css" />
 </head>
 <body data-auth-page="shared">
-  <div class="auth-viewport">
-    <div class="auth-window" style="max-width:600px;">
-      <div class="auth-window-bar">
-        <div class="window-dots">
-          <span class="window-dot red"></span>
-          <span class="window-dot amber"></span>
-          <span class="window-dot green"></span>
-        </div>
-        <span>Fortress — Secure Shared Access</span>
-        <span class="demo-chip">Time &amp; View Limited</span>
-      </div>
-      <div class="auth-window-body">
-        <div class="auth-header-row">
-          <a href="../../index.html" class="btn-back-circle" id="auth-back-btn" title="Back" aria-label="Back"></a>
-          <h1 class="auth-title">Shared Document</h1>
+  <main class="auth-page">
+    <div class="auth-container auth-container--wide">
+      <a href="../../index.html" class="auth-brand-top">
+        <span class="auth-brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+        </span>
+        <span class="auth-brand-title">Fortress</span>
+      </a>
+
+      <div class="auth-card">
+        <div class="auth-card-header">
+          <h1 class="auth-card-title">Shared Document</h1>
+          <p class="auth-card-subtitle">Enter your share token or accept an invitation.</p>
         </div>
 
         <div class="form-group">
           <label class="form-label" for="share-token-input">Share / Invitation Token</label>
           <div style="display:flex; gap:8px;">
-            <input id="share-token-input" type="text" class="form-control mono" placeholder="Paste share token..." />
-            <button type="button" class="btn btn-secondary" id="load-token-btn">Inspect Link</button>
+            <input id="share-token-input" type="text" class="form-control mono" placeholder="Paste token..." />
+            <button type="button" class="btn btn-secondary" id="load-token-btn">Open</button>
           </div>
-          <span class="form-hint">Try active demo token: <code class="mono">demo-guest-token-9f8e7d6c5b4a3210</code> or expired: <code class="mono">demo-expired-token-00112233445566</code></span>
         </div>
 
-        <div id="shared-alert" class="alert alert-danger hidden"></div>
+        <div id="shared-alert" class="alert alert-danger hidden" role="alert"></div>
 
-        <div id="shared-file-card" class="auth-frost-card hidden">
+        <div id="shared-file-card" class="frost-panel hidden" style="margin-top:16px;">
           <div class="panel-header">
             <span class="panel-title" id="shared-file-name">—</span>
             <span class="badge badge-success" id="shared-link-status">Active</span>
@@ -47,32 +47,36 @@
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:13px; margin-bottom:14px;">
             <div><span class="text-muted">Size:</span> <strong id="shared-file-size">—</strong></div>
             <div><span class="text-muted">Views Used:</span> <strong id="shared-views">—</strong></div>
-            <div style="grid-column:span 2;"><span class="text-muted">Expires At:</span> <strong id="shared-expires">—</strong></div>
-            <div style="grid-column:span 2;"><span class="text-muted">SHA-256:</span> <code class="mono" id="shared-hash" style="word-break:break-all;">—</code></div>
+            <div style="grid-column:span 2;"><span class="text-muted">Expires:</span> <strong id="shared-expires">—</strong></div>
+            <div style="grid-column:span 2;"><span class="text-muted">Checksum:</span> <code class="mono" id="shared-hash" style="word-break:break-all;">—</code></div>
           </div>
-          <button type="button" class="btn btn-primary" style="width:100%;" id="shared-download-btn">View &amp; Download Document (Consumes 1 View)</button>
+          <button type="button" class="auth-btn-primary" id="shared-download-btn">Download Document</button>
         </div>
 
         <div id="guest-accept-card" class="beige-panel hidden" style="margin-top:16px;">
-          <h3 class="panel-title" style="margin-bottom:6px;">Pending Guest Invitation Detected</h3>
+          <h3 class="panel-title" style="margin-bottom:6px;">Accept Guest Invitation</h3>
           <p class="form-hint" style="margin-bottom:12px;">
-            Invited Email: <strong id="invite-guest-email">—</strong>. Activate a temporary Guest account to access this document in the Guest Portal.
+            Invited Email: <strong id="invite-guest-email">—</strong>
           </p>
           <form id="guest-accept-form" novalidate>
             <div class="form-group">
-              <label class="form-label" for="guest-fullname">Your Full Name</label>
-              <input id="guest-fullname" type="text" class="form-control" placeholder="External Reviewer" required />
+              <label class="form-label" for="guest-fullname">Full Name</label>
+              <input id="guest-fullname" type="text" class="form-control" placeholder="Enter your full name" required />
             </div>
             <div class="form-group">
-              <label class="form-label" for="guest-password">Choose Guest Password</label>
+              <label class="form-label" for="guest-password">Password</label>
               <input id="guest-password" type="password" class="form-control" placeholder="Minimum 8 characters" required />
             </div>
-            <button type="submit" class="btn btn-primary" style="width:100%;">Accept Invitation &amp; Open Guest Portal</button>
+            <button type="submit" class="auth-btn-primary">Accept &amp; Continue</button>
           </form>
         </div>
+
+        <p class="auth-card-footer-note">
+          <a href="../../index.html">Back</a>
+        </p>
       </div>
     </div>
-  </div>
+  </main>
   <script type="module" src="../../js/modules/auth-pages.js"></script>
 </body>
 </html>

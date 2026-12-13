@@ -1,20 +1,18 @@
-using Fortress.Modules.Module06_VaultManagement;
-using Fortress.Shared.Contracts;
-using Fortress.Shared.Database;
-using Fortress.Shared.Models;
-using Fortress.Modules.Module01_UserRoleManagement;
-using Fortress.Core.Interfaces;
-using Microsoft.Extensions.Configuration;
 using System.Net;
 using System.Net.Mail;
+using System.Net.Mime;
+using System.Text;
+using System.Text.RegularExpressions;
+using Fortress.Shared.Contracts;
+using Microsoft.Extensions.Configuration;
 
 namespace Fortress.Services.Email;
 
 /// <summary>
-/// SMTP Email Sender supporting Gmail SMTP (smtp.gmail.com:587) with App Passwords.
-/// Fallback: If offline or SMTP is unconfigured, logs cleanly without crashing application flow.
+/// Legacy SMTP Email Sender supporting Gmail SMTP (smtp.gmail.com:587) with App Passwords.
+/// Hardened with CR/LF sanitization, multipart plain-text + HTML support, strict Dev-only fallback, and IRichEmailSender delivery results.
 /// </summary>
-public class SmtpEmailSender : IEmailSender
+public class SmtpEmailSender : IRichEmailSender
 {
     private readonly string _host;
     private readonly int _port;
@@ -22,39 +20,102 @@ public class SmtpEmailSender : IEmailSender
     private readonly string _fromEmail;
     private readonly string _password;
     private readonly bool _isConfigured;
+    private readonly bool _allowDevFallback;
 
-    public SmtpEmailSender(IConfiguration configuration)
+    public SmtpEmailSender(IConfiguration configuration, bool isDevelopment = false)
     {
-        _host = configuration["Smtp:Host"] ?? "smtp.gmail.com";
-        _port = int.TryParse(configuration["Smtp:Port"], out int p) ? p : 587;
-        _enableSsl = bool.TryParse(configuration["Smtp:EnableSsl"], out bool ssl) ? ssl : true;
-        _fromEmail = configuration["Smtp:FromEmail"] ?? "";
-        _password = configuration["Smtp:Password"] ?? "";
-
+        var emailOpts = EmailOptions.FromConfiguration(configuration);
+        _host = emailOpts.Smtp.Host;
+        _port = emailOpts.Smtp.Port;
+        _enableSsl = emailOpts.Smtp.EnableSsl;
+        _fromEmail = emailOpts.Smtp.FromEmail;
+        _password = emailOpts.Smtp.Password;
+        _allowDevFallback = isDevelopment && emailOpts.EnableConsoleFallback;
         _isConfigured = !string.IsNullOrWhiteSpace(_fromEmail) && !string.IsNullOrWhiteSpace(_password);
     }
 
-    public SmtpEmailSender(string host, int port, bool enableSsl, string fromEmail, string password)
+    public SmtpEmailSender(string host, int port, bool enableSsl, string fromEmail, string password, bool allowDevFallback = false)
     {
         _host = host;
         _port = port;
         _enableSsl = enableSsl;
         _fromEmail = fromEmail;
         _password = password;
+        _allowDevFallback = allowDevFallback;
         _isConfigured = !string.IsNullOrWhiteSpace(_fromEmail) && !string.IsNullOrWhiteSpace(_password);
     }
 
-    public async Task SendEmailAsync(string toEmail, string subject, string body, bool isHtml = false)
+    public Task SendEmailAsync(string toEmail, string subject, string body, bool isHtml = false) =>
+        SendEmailWithResultAsync(toEmail, subject, body, isHtml);
+
+    public Task SendOtpEmailAsync(string toEmail, string fullName, string otpCode, string purpose) =>
+        SendOtpEmailWithResultAsync(toEmail, fullName, otpCode, purpose);
+
+    public Task SendSecurityAlertAsync(string toEmail, string adminName, string targetUserEmail, string alertReason, int threatScore) =>
+        SendSecurityAlertWithResultAsync(toEmail, adminName, targetUserEmail, alertReason, threatScore);
+
+    public Task<EmailSendResult> SendEmailWithResultAsync(
+        string toEmail,
+        string subject,
+        string body,
+        bool isHtml = false,
+        string? idempotencyKey = null,
+        CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(toEmail))
-            throw new ArgumentException("Recipient email cannot be empty.", nameof(toEmail));
+        string? plainText = isHtml ? StripHtmlFallback(body) : body;
+        string? htmlBody = isHtml ? body : null;
+        return SendCoreAsync(toEmail, subject, plainText, htmlBody, idempotencyKey, cancellationToken);
+    }
+
+    public Task<EmailSendResult> SendOtpEmailWithResultAsync(
+        string toEmail,
+        string fullName,
+        string otpCode,
+        string purpose,
+        string? idempotencyKey = null,
+        CancellationToken cancellationToken = default)
+    {
+        string safeSubject = EmailSecurityHelper.SanitizeHeaderValue($"Fortress Security — {EmailSecurityHelper.FormatPurposeLabel(purpose)} Code");
+        string html = EmailSecurityHelper.BuildOtpHtml(fullName, otpCode, purpose);
+        string text = EmailSecurityHelper.BuildOtpText(fullName, otpCode, purpose);
+        return SendCoreAsync(toEmail, safeSubject, text, html, idempotencyKey, cancellationToken);
+    }
+
+    public Task<EmailSendResult> SendSecurityAlertWithResultAsync(
+        string toEmail,
+        string adminName,
+        string targetUserEmail,
+        string alertReason,
+        int threatScore,
+        string? idempotencyKey = null,
+        CancellationToken cancellationToken = default)
+    {
+        string safeSubject = EmailSecurityHelper.SanitizeHeaderValue($"Fortress Security Notice: Account Locked ({targetUserEmail})");
+        string html = EmailSecurityHelper.BuildSecurityAlertHtml(adminName, targetUserEmail, alertReason, threatScore);
+        string text = EmailSecurityHelper.BuildSecurityAlertText(adminName, targetUserEmail, alertReason, threatScore);
+        return SendCoreAsync(toEmail, safeSubject, text, html, idempotencyKey, cancellationToken);
+    }
+
+    private async Task<EmailSendResult> SendCoreAsync(
+        string toEmail,
+        string subject,
+        string? plainText,
+        string? htmlBody,
+        string? idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        string safeTo = EmailSecurityHelper.ValidateAndNormalizeEmail(toEmail);
+        string safeSubject = EmailSecurityHelper.SanitizeHeaderValue(subject);
 
         if (!_isConfigured)
         {
-            Console.ForegroundColor = ConsoleColor.Yellow;
-            Console.WriteLine($"[EMAIL MOCK/OFFLINE] To: {toEmail} | Subject: {subject}\n{body}");
-            Console.ResetColor();
-            return;
+            if (_allowDevFallback)
+            {
+                Console.WriteLine($"[DEV SMTP FALLBACK] To: {safeTo} | Subject: {safeSubject}");
+                return new EmailSendResult(true, "dev-smtp-fallback", null);
+            }
+
+            return new EmailSendResult(false, null, "SMTP email provider is not configured (missing FromEmail or Password).");
         }
 
         try
@@ -63,65 +124,45 @@ public class SmtpEmailSender : IEmailSender
             {
                 EnableSsl = _enableSsl,
                 Credentials = new NetworkCredential(_fromEmail, _password),
-                Timeout = 10000 // 10 seconds timeout
+                Timeout = 10000
             };
 
-            using var message = new MailMessage(_fromEmail, toEmail, subject, body)
+            using var message = new MailMessage
             {
-                IsBodyHtml = isHtml
+                From = new MailAddress(_fromEmail, "Fortress Security Vault", Encoding.UTF8),
+                Subject = safeSubject,
+                SubjectEncoding = Encoding.UTF8,
+                BodyEncoding = Encoding.UTF8
             };
+            message.To.Add(new MailAddress(safeTo));
+            message.Headers.Add("X-Entity-Ref-ID", string.IsNullOrWhiteSpace(idempotencyKey) ? Guid.NewGuid().ToString("N") : EmailSecurityHelper.SanitizeHeaderValue(idempotencyKey));
 
-            await client.SendMailAsync(message);
+            if (!string.IsNullOrWhiteSpace(htmlBody))
+            {
+                string safeText = string.IsNullOrWhiteSpace(plainText) ? StripHtmlFallback(htmlBody) : plainText;
+                message.AlternateViews.Add(AlternateView.CreateAlternateViewFromString(safeText, Encoding.UTF8, MediaTypeNames.Text.Plain));
+                message.AlternateViews.Add(AlternateView.CreateAlternateViewFromString(htmlBody, Encoding.UTF8, MediaTypeNames.Text.Html));
+            }
+            else
+            {
+                message.Body = plainText ?? string.Empty;
+                message.IsBodyHtml = false;
+            }
+
+            await client.SendMailAsync(message, cancellationToken);
+            return new EmailSendResult(true, null, null);
         }
         catch (Exception ex)
         {
-            Console.ForegroundColor = ConsoleColor.Red;
-            Console.WriteLine($"[EMAIL ERROR] Failed to send email to {toEmail}: {ex.Message}");
-            Console.ResetColor();
-            // In accordance with specification: email failures must be handled gracefully after database commit.
+            return new EmailSendResult(false, null, EmailSecurityHelper.TruncateError(ex.Message));
         }
     }
 
-    public async Task SendOtpEmailAsync(string toEmail, string fullName, string otpCode, string purpose)
+    private static string StripHtmlFallback(string html)
     {
-        string subject = $"Fortress Security Verification Code: {otpCode}";
-        string body = $@"Hello {fullName},
-
-Your one-time security verification code (OTP) for {purpose} is:
-
-    ======================
-            {otpCode}
-    ======================
-
-This code will expire in 5 minutes.
-For your security, never share this code with anyone.
-
-If you did not request this verification, please contact your Fortress Administrator immediately.
-
---
-Fortress - Secure Document Vault Security System";
-
-        await SendEmailAsync(toEmail, subject, body, isHtml: false);
-    }
-
-    public async Task SendSecurityAlertAsync(string toEmail, string adminName, string targetUserEmail, string alertReason, int threatScore)
-    {
-        string subject = $"[CRITICAL SECURITY ALERT] Account Locked: {targetUserEmail}";
-        string body = $@"URGENT SECURITY ALERT FOR SUPER USER:
-
-Admin: {adminName}
-Target User: {targetUserEmail}
-Threat Score: {threatScore} / 100
-Status: ACCOUNT AUTOMATICALLY LOCKED
-Reason: {alertReason}
-Timestamp: {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss} UTC
-
-The Fortress Threat Detection Engine has automatically quarantined this account.
-Please log in to the Fortress Super User Control Center to review the audit trail and take necessary administrative action.
-
---
-Fortress Threat Engine Real-time Surveillance";
-
-        await SendEmailAsync(toEmail, subject, body, isHtml: false);
+        string stripped = Regex.Replace(html ?? string.Empty, "<[^>]+>", " ");
+        stripped = WebUtility.HtmlDecode(stripped);
+        stripped = Regex.Replace(stripped, @"\s+", " ").Trim();
+        return string.IsNullOrWhiteSpace(stripped) ? "Fortress Security Vault Notification" : stripped;
     }
 }

@@ -19,6 +19,7 @@
     <ProjectReference Include="..\Modules\Fortress.Modules.csproj" />
     <ProjectReference Include="..\Fortress.Core\Fortress.Core.csproj" />
     <ProjectReference Include="..\Fortress.Services\Fortress.Services.csproj" />
+    <ProjectReference Include="..\Fortress.Api\Fortress.Api.csproj" />
   </ItemGroup>
 
 </Project>

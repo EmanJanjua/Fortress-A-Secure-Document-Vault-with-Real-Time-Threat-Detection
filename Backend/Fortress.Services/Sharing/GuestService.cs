@@ -1,14 +1,17 @@
+using System.Net;
 using Fortress.Modules.Module07_FileManagement;
 using Fortress.Modules.Module06_VaultManagement;
 using Fortress.Shared.Contracts;
 using Fortress.Shared.Database;
 using Fortress.Shared.Models;
 using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Shared.Constants;
 using Fortress.Shared.Enums;
 using Fortress.Shared.Exceptions;
 using Fortress.Shared.Utilities;
 using Fortress.Core.Interfaces;
 using Fortress.Core.Models.Domain;
+using Fortress.Services.Email;
 
 namespace Fortress.Services.Sharing;
 
@@ -71,8 +74,7 @@ public class GuestService
         string? stepUpOtp,
         UserSession? activeSession = null)
     {
-        if (string.IsNullOrWhiteSpace(guestEmail) || !guestEmail.Contains('@'))
-            throw new ArgumentException("A valid guest email address is required.", nameof(guestEmail));
+        string safeGuestEmail = EmailSecurityHelper.ValidateAndNormalizeEmail(guestEmail, nameof(guestEmail));
 
         var (rawToken, link) = _shareService.CreateShareLink(
             actor, fileId, stepUpOtp, durationMinutes, maxViews, allowDownload: true, requiresOtp: true, activeSession);
@@ -80,27 +82,59 @@ public class GuestService
         var inv = new GuestInvitation
         {
             LinkId = link.LinkId,
-            GuestEmail = guestEmail.Trim(),
+            GuestEmail = safeGuestEmail,
             Status = "Pending",
             InvitedAt = DateTime.UtcNow
         };
         inv.InvitationId = _invitationRepository.Insert(inv);
 
-        string subject = $"Fortress Guest Invitation (Token expires {link.ExpiresAt:u})";
-        _notificationRepository.Insert(new EmailNotification
+        string subject = EmailSecurityHelper.SanitizeHeaderValue($"Fortress Guest Invitation (Token expires {link.ExpiresAt:u})");
+        int notifId = _notificationRepository.Insert(new EmailNotification
         {
             UserId = actor.UserId,
             Email = inv.GuestEmail,
             NotificationType = "GUEST_INVITE",
             Subject = subject,
-            Status = "Sent",
-            SentAt = DateTime.UtcNow
+            Status = "Pending"
         });
 
-        await _emailSender.SendEmailAsync(
-            inv.GuestEmail,
-            subject,
-            $"You have been invited by {actor.FullName} to access a Fortress document. Use share token: {rawToken}");
+        string safeActor = WebUtility.HtmlEncode(actor.FullName);
+        string safeToken = WebUtility.HtmlEncode(rawToken);
+        string htmlBody = $"<p>You have been invited by <strong>{safeActor}</strong> to access a Fortress document.</p><p>Share token: <code>{safeToken}</code></p>";
+        string idempotencyKey = $"guest-invite:{inv.InvitationId}";
+
+        EmailSendResult sendResult;
+        try
+        {
+            if (_emailSender is IRichEmailSender richSender)
+            {
+                sendResult = await richSender.SendEmailWithResultAsync(
+                    inv.GuestEmail, subject, htmlBody, isHtml: true, idempotencyKey: idempotencyKey);
+            }
+            else
+            {
+                await _emailSender.SendEmailAsync(
+                    inv.GuestEmail,
+                    subject,
+                    $"You have been invited by {actor.FullName} to access a Fortress document. Use share token: {rawToken}");
+                sendResult = new EmailSendResult(true);
+            }
+        }
+        catch (Exception ex)
+        {
+            sendResult = new EmailSendResult(false, null, EmailSecurityHelper.TruncateError(ex.Message));
+        }
+
+        _notificationRepository.UpdateStatus(
+            notifId,
+            sendResult.Succeeded ? "Sent" : "Failed",
+            sendResult.Succeeded ? DateTime.UtcNow : null,
+            sendResult.ErrorMessage);
+
+        if (!sendResult.Succeeded)
+        {
+            _auditLogger.Log(actor.UserId, "EMAIL_DELIVERY_FAILED", $"GUEST_INVITE|{inv.GuestEmail}|{sendResult.ErrorMessage}", AuditResult.Denied);
+        }
 
         _auditLogger.Log(actor.UserId, "GUEST_INVITED", $"{inv.GuestEmail}|LinkId:{link.LinkId}", AuditResult.Allowed);
         return (inv, link, rawToken);
@@ -112,8 +146,10 @@ public class GuestService
         string password,
         string? deviceName = null)
     {
-        if (string.IsNullOrWhiteSpace(fullName) || string.IsNullOrWhiteSpace(password) || password.Length < 8)
-            throw new ArgumentException("FullName and Password (>= 8 characters) are required.");
+        if (string.IsNullOrWhiteSpace(fullName))
+            throw new ArgumentException("Full name is required.", nameof(fullName));
+        if (string.IsNullOrWhiteSpace(password) || password.Length < SecurityDefaults.MinimumPasswordLength)
+            throw new ArgumentException($"Password must be at least {SecurityDefaults.MinimumPasswordLength} characters long.", nameof(password));
 
         var (link, file) = _shareService.ResolveSharedFile(rawToken, consumeView: false);
         var pending = _invitationRepository.GetPendingByLinkId(link.LinkId)
@@ -178,10 +214,14 @@ public class GuestService
         var inv = _invitationRepository.GetById(invitationId) ?? throw new FortressException("Invitation not found.");
         var link = _shareRepository.GetById(inv.LinkId);
         if (!actor.IsSystemAccount && actor.RoleId != (int)UserRole.VaultManager && link?.CreatedBy != actor.UserId)
+        {
+            _auditLogger.Log(actor.UserId, "GUEST_INVITE_REVOKED", $"InvitationId:{invitationId}", AuditResult.Denied, "Not invitation owner");
             throw new AccessDeniedException("Permission denied to revoke invitation.", "FILE_SHARE", $"InvitationId:{invitationId}");
+        }
 
         _invitationRepository.Revoke(invitationId);
         if (link != null) _shareRepository.RevokeLink(link.LinkId);
-        _auditLogger.Log(actor.UserId, "GUEST_INVITE_REVOKED", $"InvitationId:{invitationId}", AuditResult.Allowed);
+        bool isOverride = actor.IsSystemAccount && link != null && link.CreatedBy != actor.UserId;
+        _auditLogger.Log(actor.UserId, "GUEST_INVITE_REVOKED", $"InvitationId:{invitationId}", AuditResult.Allowed, null, isOverride);
     }
 }

@@ -1,4 +1,3 @@
-import { getDb } from "./mock-data.js";
 import { navigateTo, getRoleDashboardPath } from "./router.js";
 
 const SESSION_TOKEN_KEY = "fortress_proto_token";
@@ -69,22 +68,10 @@ export function getCurrentUser() {
         roleName: liveUser.roleName || ROLE_NAMES[liveUser.roleId] || "Member",
         permissions: liveUser.permissions || []
       };
-    } catch { /* fall back to local mock db below */ }
+    } catch { return null; }
   }
 
-  const db = getDb();
-  const user = db.users.find(u => u.userId === userId);
-  if (!user || user.status === "Locked" || user.status === "Disabled" || user.status === "Frozen") {
-    return null;
-  }
-  const role = db.roles.find(r => r.roleId === user.roleId);
-  const perms = db.rolePermissions[user.roleId] || [];
-  return {
-    ...user,
-    roleName: role ? role.roleName : "Member",
-    roleEnum: role ? role.enumKey : "Member",
-    permissions: perms
-  };
+  return null;
 }
 
 export function hasPermission(user, permCode) {
@@ -109,72 +96,53 @@ export function requireAuth(allowedRoleIds = null) {
 
 export function getAllowedMenusForRole(roleId) {
   switch (Number(roleId)) {
-    case 1: // SuperUser
+    case 1: // SuperUser — System governance, users/roles, vaults, threats, audit, config
       return [
         { key: "dashboard", label: "Dashboard", path: "pages/dashboards/superuser-dashboard.html", icon: "home" },
         { key: "users", label: "Users & Roles", path: "pages/users/user-list.html", icon: "users" },
         { key: "roles", label: "Role Matrix", path: "pages/users/role-permissions.html", icon: "key" },
-        { key: "vaults", label: "Vault Oversight", path: "pages/vaults/vault-list.html", icon: "vault" },
-        { key: "files", label: "File Explorer", path: "pages/files/file-explorer.html", icon: "file" },
-        { key: "sharing", label: "Share Links", path: "pages/sharing/share-links.html", icon: "share" },
-        { key: "guests", label: "Guest Invitations", path: "pages/guests/guest-invitations.html", icon: "mail" },
-        { key: "threats", label: "Threat Monitor", path: "pages/security/threat-dashboard.html", icon: "shield" },
-        { key: "events", label: "Threat Events", path: "pages/security/threat-events.html", icon: "alert" },
-        { key: "rules", label: "Threat Rules", path: "pages/security/threat-rules.html", icon: "sliders" },
+        { key: "vaults", label: "Vaults & Access", path: "pages/vaults/vault-list.html", icon: "vault" },
+        { key: "files", label: "Documents", path: "pages/files/file-explorer.html", icon: "file" },
+        { key: "threats", label: "Threat Dashboard", path: "pages/security/threat-dashboard.html", icon: "shield" },
         { key: "audit", label: "Audit Trail", path: "pages/audit/audit-logs.html", icon: "list" },
         { key: "verify", label: "Verify Hash Chain", path: "pages/audit/audit-verification.html", icon: "check" },
-        { key: "notifications", label: "Notifications", path: "pages/settings/notifications.html", icon: "bell" },
         { key: "settings", label: "Settings", path: "pages/settings/settings.html", icon: "settings" }
       ];
-    case 2: // SecurityAdmin
+    case 2: // SecurityAdmin — Threat monitoring, suspicious users/lockouts, alerts, audit review
       return [
         { key: "dashboard", label: "Dashboard", path: "pages/dashboards/security-admin-dashboard.html", icon: "home" },
-        { key: "threats", label: "Threat Telemetry", path: "pages/security/threat-dashboard.html", icon: "shield" },
-        { key: "events", label: "Threat Events", path: "pages/security/threat-events.html", icon: "alert" },
-        { key: "rules", label: "Threat Rules", path: "pages/security/threat-rules.html", icon: "sliders" },
+        { key: "threats", label: "Threat Dashboard", path: "pages/security/threat-dashboard.html", icon: "shield" },
         { key: "users", label: "Account Lockouts", path: "pages/users/user-list.html", icon: "users" },
-        { key: "audit", label: "Audit Review", path: "pages/audit/audit-logs.html", icon: "list" },
+        { key: "audit", label: "Audit Records", path: "pages/audit/audit-logs.html", icon: "list" },
         { key: "verify", label: "Verify Hash Chain", path: "pages/audit/audit-verification.html", icon: "check" },
-        { key: "notifications", label: "Notifications", path: "pages/settings/notifications.html", icon: "bell" },
-        { key: "settings", label: "Settings", path: "pages/settings/settings.html", icon: "settings" }
+        { key: "notifications", label: "Security Alerts", path: "pages/settings/notifications.html", icon: "bell" }
       ];
-    case 3: // VaultManager
+    case 3: // VaultManager — Create vaults, classifications, access grants, documents & sharing
       return [
         { key: "dashboard", label: "Dashboard", path: "pages/dashboards/vault-manager-dashboard.html", icon: "home" },
-        { key: "vaults", label: "Vaults", path: "pages/vaults/vault-list.html", icon: "vault" },
-        { key: "files", label: "File Explorer", path: "pages/files/file-explorer.html", icon: "file" },
+        { key: "vaults", label: "Vaults & Access", path: "pages/vaults/vault-list.html", icon: "vault" },
+        { key: "files", label: "Documents", path: "pages/files/file-explorer.html", icon: "file" },
         { key: "sharing", label: "Share Links", path: "pages/sharing/share-links.html", icon: "share" },
-        { key: "guests", label: "Guest Invitations", path: "pages/guests/guest-invitations.html", icon: "mail" },
-        { key: "notifications", label: "Notifications", path: "pages/settings/notifications.html", icon: "bell" },
-        { key: "settings", label: "Settings", path: "pages/settings/settings.html", icon: "settings" }
+        { key: "guests", label: "Guest Access", path: "pages/guests/guest-invitations.html", icon: "mail" }
       ];
-    case 4: // Member
+    case 4: // Member — Use assigned vaults & documents (upload, download, share)
       return [
         { key: "dashboard", label: "Dashboard", path: "pages/dashboards/member-dashboard.html", icon: "home" },
         { key: "vaults", label: "My Vaults", path: "pages/vaults/vault-list.html", icon: "vault" },
-        { key: "files", label: "File Explorer", path: "pages/files/file-explorer.html", icon: "file" },
-        { key: "sharing", label: "My Shared Links", path: "pages/sharing/share-links.html", icon: "share" },
-        { key: "guests", label: "Guest Invitations", path: "pages/guests/guest-invitations.html", icon: "mail" },
-        { key: "notifications", label: "Notifications", path: "pages/settings/notifications.html", icon: "bell" },
-        { key: "settings", label: "Settings", path: "pages/settings/settings.html", icon: "settings" }
+        { key: "files", label: "Documents", path: "pages/files/file-explorer.html", icon: "file" },
+        { key: "sharing", label: "Share Links", path: "pages/sharing/share-links.html", icon: "share" }
       ];
-    case 5: // Guest
+    case 5: // Guest — Limited & temporary view/download access only
       return [
         { key: "dashboard", label: "Dashboard", path: "pages/dashboards/guest-dashboard.html", icon: "home" },
-        { key: "files", label: "Shared Files", path: "pages/files/file-explorer.html", icon: "file" },
-        { key: "notifications", label: "Notifications", path: "pages/settings/notifications.html", icon: "bell" },
-        { key: "settings", label: "Settings", path: "pages/settings/settings.html", icon: "settings" }
+        { key: "files", label: "Shared Documents", path: "pages/files/file-explorer.html", icon: "file" }
       ];
-    case 6: // Auditor
+    case 6: // Auditor — Activity records, audit log & hash-chain verification + read-only threats
       return [
         { key: "dashboard", label: "Dashboard", path: "pages/dashboards/auditor-dashboard.html", icon: "home" },
-        { key: "audit", label: "Audit Trail", path: "pages/audit/audit-logs.html", icon: "list" },
+        { key: "audit", label: "Audit Records", path: "pages/audit/audit-logs.html", icon: "list" },
         { key: "verify", label: "Verify Hash Chain", path: "pages/audit/audit-verification.html", icon: "check" },
-        { key: "threats", label: "Threat Overview", path: "pages/security/threat-dashboard.html", icon: "shield" },
-        { key: "events", label: "Threat Events", path: "pages/security/threat-events.html", icon: "alert" },
-        { key: "rules", label: "Threat Rules", path: "pages/security/threat-rules.html", icon: "sliders" },
-        { key: "notifications", label: "Notifications", path: "pages/settings/notifications.html", icon: "bell" },
-        { key: "settings", label: "Settings", path: "pages/settings/settings.html", icon: "settings" }
+        { key: "threats", label: "Threat Overview", path: "pages/security/threat-dashboard.html", icon: "shield" }
       ];
     default:
       return [];

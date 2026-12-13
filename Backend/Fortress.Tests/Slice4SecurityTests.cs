@@ -86,7 +86,12 @@ public class Slice4SecurityTests
     private sealed class InMemNotifRepo : INotificationRepository
     {
         public readonly List<EmailNotification> Items = new();
-        public int Insert(EmailNotification n) { Items.Add(n); return Items.Count; }
+        public int Insert(EmailNotification n) { n.NotificationId = Items.Count + 1; Items.Add(n); return n.NotificationId; }
+        public void UpdateStatus(int notificationId, string status, DateTime? sentAt = null, string? errorMessage = null)
+        {
+            var n = Items.FirstOrDefault(x => x.NotificationId == notificationId);
+            if (n != null) { n.Status = status; n.SentAt = sentAt; n.ErrorMessage = errorMessage; }
+        }
         public IReadOnlyList<EmailNotification> GetAllRecent(int count = 100) => Items;
         public IReadOnlyList<EmailNotification> GetByUserId(int userId, int count = 100) => Items;
     }

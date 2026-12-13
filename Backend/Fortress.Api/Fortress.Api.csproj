@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Fortress.Api</RootNamespace>
+    <UserSecretsId>f4bc302a-45af-42b7-9d2e-f047d179687a</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

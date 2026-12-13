@@ -33,6 +33,7 @@ public interface IOtpRepository
 {
     int SaveOtp(OtpCode otp);
     OtpCode? GetActiveOtp(int userId, string purpose);
+    bool TryMarkOtpUsed(int otpId, int maxAttempts = 3);
     void MarkOtpUsed(int otpId);
     void IncrementAttempts(int otpId);
     int GetRecentResendCount(int userId, string purpose, TimeSpan window);
@@ -57,6 +58,23 @@ public interface IAuditRepository
     IReadOnlyList<AuditEntry> GetRecent(int count);
 }
 
+/// <summary>
+/// Extends IAuditRepository with database-level atomic hash-chain insertion and full-history search.
+/// </summary>
+public interface IAtomicAuditRepository : IAuditRepository
+{
+    long InsertChainedAuditLog(Func<byte[], AuditEntry> entryFactory);
+    IReadOnlyList<AuditEntry> Search(
+        int? userId = null,
+        int? roleId = null,
+        string? action = null,
+        string? result = null,
+        bool? isOverride = null,
+        DateTime? fromUtc = null,
+        DateTime? toUtc = null,
+        int limit = 1000);
+}
+
 public interface IUserSessionRepository
 {
     Guid CreateSession(UserSession session);
@@ -78,6 +96,7 @@ public interface ISystemSettingRepository
 public interface INotificationRepository
 {
     int Insert(EmailNotification notification);
+    void UpdateStatus(int notificationId, string status, DateTime? sentAt = null, string? errorMessage = null);
     IReadOnlyList<EmailNotification> GetAllRecent(int count = 100);
     IReadOnlyList<EmailNotification> GetByUserId(int userId, int count = 100);
 }

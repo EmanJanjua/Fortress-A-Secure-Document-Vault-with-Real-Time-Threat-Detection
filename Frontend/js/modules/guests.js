@@ -18,7 +18,7 @@ document.addEventListener("DOMContentLoaded", () => {
     title: "Guest Invitations",
     subtitle: "Invite external reviewers and track temporary guest access",
     activeMenuKey: "guests",
-    allowedRoles: [1, 2, 3, 4],
+    allowedRoles: [1, 3, 4],
     onReady: user => renderGuests(user)
   });
 });
@@ -115,9 +115,14 @@ async function openInviteGuestModal(user, onDone) {
   for (const v of vaults) {
     if (v.classification === "TopSecret" && !user.isSystemAccount) continue;
     try {
-      const files = await api.getVaultFiles(v.vaultId, "000000");
+      const files = await api.getVaultFiles(v.vaultId, null);
       files.forEach(f => fileOptions.push({ ...f, vaultName: v.name }));
     } catch { /* skip */ }
+  }
+
+  if (fileOptions.length === 0) {
+    showToast("No shareable files available in your permitted vaults.", "warn");
+    return;
   }
 
   openModal({
@@ -166,7 +171,7 @@ async function openInviteGuestModal(user, onDone) {
             () => api.sendOtp("SENSITIVE_ACTION")
           );
           await api.inviteGuest({ fileId, guestEmail, durationMinutes, maxViews, stepUpOtp: otp });
-          showToast(`Invitation created & queued for ${guestEmail} (Demo).`, "success");
+          showToast(`Invitation sent to ${guestEmail}.`, "success");
           await onDone();
         } catch (err) {
           showToast(err.message, "danger");
