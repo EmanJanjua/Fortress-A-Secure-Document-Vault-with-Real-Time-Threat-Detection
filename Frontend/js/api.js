@@ -690,6 +690,31 @@ const mockApi = {
     };
   },
 
+  async verifyFileIntegrity(fileId, stepUpOtp = null, versionNumber = null) {
+    const db = getDb();
+    const user = requireSessionUser(db);
+    const file = db.files.find(f => f.fileId === Number(fileId) && f.status === "Active");
+    if (!file) throw apiError(404, "NOT_FOUND", "File not found.");
+    checkVaultAccess(db, user, file.vaultId, "VIEW", stepUpOtp);
+    const ver = versionNumber
+      ? db.fileVersions.find(v => v.fileId === file.fileId && v.versionNumber === Number(versionNumber))
+      : null;
+    if (versionNumber && !ver) throw apiError(404, "NOT_FOUND", `Version ${versionNumber} not found.`);
+    const expectedHex = ver ? ver.fileHashHex : file.fileHashHex;
+    appendAudit(db, user.userId, "FILE_INTEGRITY_VERIFIED", file.fileName, "Allowed");
+    saveDb(db);
+    return {
+      isIntact: true,
+      fileId: file.fileId,
+      fileName: file.fileName,
+      versionNumber: versionNumber ? Number(versionNumber) : null,
+      expectedHashHex: expectedHex,
+      actualHashHex: expectedHex,
+      status: "Verified",
+      message: "SHA-256 Verified: Stored document digest matches."
+    };
+  },
+
   async uploadFile(vaultId, { fileName, sizeBytes, contentType = "application/octet-stream" }) {
     const db = getDb();
     const user = requireSessionUser(db);
@@ -1293,6 +1318,11 @@ const liveApi = {
   async getFileById(fileId, stepUpOtp = null) {
     const headers = stepUpOtp && stepUpOtp !== "000000" ? { "X-StepUp-Otp": stepUpOtp } : {};
     return liveRequest(`/files/${fileId}`, { headers });
+  },
+  async verifyFileIntegrity(fileId, stepUpOtp = null, versionNumber = null) {
+    const headers = stepUpOtp && stepUpOtp !== "000000" ? { "X-StepUp-Otp": stepUpOtp } : {};
+    const q = versionNumber ? `?version=${encodeURIComponent(versionNumber)}` : "";
+    return liveRequest(`/files/${fileId}/verify${q}`, { headers });
   },
   async uploadFile(vaultId, { rawFile }) {
     if (!rawFile) throw apiError(400, "VALIDATION_ERROR", "Select a real file from disk in Live API mode.");

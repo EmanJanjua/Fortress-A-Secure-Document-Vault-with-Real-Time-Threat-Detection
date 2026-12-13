@@ -70,6 +70,18 @@ public class ApiExceptionMiddleware
         {
             await WriteError(context, StatusCodes.Status400BadRequest, "FORTRESS_ERROR", ex.Message);
         }
+        catch (FileNotFoundException ex)
+        {
+            await WriteError(context, StatusCodes.Status404NotFound, "FILE_NOT_FOUND", ex.Message);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            await WriteError(context, StatusCodes.Status404NotFound, "NOT_FOUND", ex.Message);
+        }
+        catch (Exception)
+        {
+            await WriteError(context, StatusCodes.Status500InternalServerError, "INTERNAL_ERROR", "An unexpected server error occurred.");
+        }
     }
 
     private static async Task WriteError(HttpContext context, int statusCode, string errorCode, string message, object? details = null)

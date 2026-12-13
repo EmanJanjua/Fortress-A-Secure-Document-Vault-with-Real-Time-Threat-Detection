@@ -65,18 +65,32 @@ public class AccessGuard : IAccessGuard
         if (user.RoleId == (int)UserRole.Guest && user.IsExpired())
             return Deny(user.UserId, permissionCode, resource, "Guest account access window expired");
 
+        bool usedOverride = false;
+
         // Stage 5: Role-Based Access Control (RBAC) check
         var userPermissions = _userRepository.GetUserPermissions(user.UserId);
-        bool hasRolePermission = user.IsSystemAccount || userPermissions.Contains(permissionCode, StringComparer.OrdinalIgnoreCase);
+        bool hasRolePermission = userPermissions.Contains(permissionCode, StringComparer.OrdinalIgnoreCase);
         if (!hasRolePermission)
         {
-            _threatEngine.RecordEvent(user.UserId, "ACCESS_DENIED", $"Missing role permission {permissionCode}");
-            return Deny(user.UserId, permissionCode, resource, "Role lacks permission");
+            if (user.IsSystemAccount)
+            {
+                usedOverride = true;
+            }
+            else
+            {
+                _threatEngine.RecordEvent(user.UserId, "ACCESS_DENIED", $"Missing role permission {permissionCode}");
+                return Deny(user.UserId, permissionCode, resource, "Role lacks permission");
+            }
         }
 
         // Stage 6 & 7: Per-vault ACL + TopSecret step-up check
-        if (context is VaultAccessContext vac && !CheckVaultContext(user, permissionCode, resource, vac))
-            return false;
+        if (context is VaultAccessContext vac)
+        {
+            if (!CheckVaultContext(user, permissionCode, resource, vac, out bool vaultOverride))
+                return false;
+            if (vaultOverride)
+                usedOverride = true;
+        }
 
         // Stage 8: Share-link expiry and view-limit check
         if (context is IShareLinkCheck link && !link.IsValid())
@@ -86,48 +100,75 @@ public class AccessGuard : IAccessGuard
         }
 
         // Stage 9: Critical threat score block
-        if (user.ThreatScore >= SecurityDefaults.CriticalThreatLimit && !user.IsSystemAccount)
-            return Deny(user.UserId, permissionCode, resource, "Blocked by critical threat score");
+        if (user.ThreatScore >= SecurityDefaults.CriticalThreatLimit)
+        {
+            if (user.IsSystemAccount)
+                usedOverride = true;
+            else
+                return Deny(user.UserId, permissionCode, resource, "Blocked by critical threat score");
+        }
 
-        _auditLogger.Log(user.UserId, permissionCode, resource, AuditResult.Allowed, null, user.IsSystemAccount);
+        _auditLogger.Log(user.UserId, permissionCode, resource, AuditResult.Allowed, null, usedOverride);
         return true;
     }
 
-    private bool CheckVaultContext(IUserPrincipal user, string permissionCode, string? resource, VaultAccessContext vac)
+    private bool CheckVaultContext(IUserPrincipal user, string permissionCode, string? resource, VaultAccessContext vac, out bool usedOverride)
     {
+        usedOverride = false;
         var vault = _vaultRepository.GetById(vac.VaultId);
         if (vault == null || !vault.IsActive)
             return Deny(user.UserId, permissionCode, resource, "Vault inactive or not found");
 
-        if (vault.OwnerId != user.UserId && !user.IsSystemAccount)
+        if (vault.OwnerId != user.UserId)
         {
             var access = _vaultRepository.GetAccess(vac.VaultId, user.UserId);
-            if (access == null || (access.ExpiresAt.HasValue && access.ExpiresAt.Value <= DateTime.UtcNow))
+            bool hasValidGrant = access != null && (!access.ExpiresAt.HasValue || access.ExpiresAt.Value > DateTime.UtcNow);
+            bool permitted = hasValidGrant && vac.RequestedAction switch
             {
-                _threatEngine.RecordEvent(user.UserId, "ACCESS_DENIED", $"No active access grant for Vault {vac.VaultId}");
-                return Deny(user.UserId, permissionCode, resource, "No active VaultAccess grant found");
-            }
-
-            bool permitted = vac.RequestedAction switch
-            {
-                "VIEW" => access.CanView,
-                "DOWNLOAD" => access.CanDownload,
-                "UPLOAD" => access.CanUpload,
-                "SHARE" => access.CanShare,
+                "VIEW" => access!.CanView,
+                "DOWNLOAD" => access!.CanDownload,
+                "UPLOAD" => access!.CanUpload,
+                "SHARE" => access!.CanShare,
                 _ => false
             };
 
-            if (!permitted)
+            if (!hasValidGrant)
             {
-                _threatEngine.RecordEvent(user.UserId, "ACCESS_DENIED", $"Action {vac.RequestedAction} not granted in Vault {vac.VaultId}");
-                return Deny(user.UserId, permissionCode, resource, $"Insufficient grant for {vac.RequestedAction}");
+                if (user.IsSystemAccount)
+                {
+                    usedOverride = true;
+                }
+                else
+                {
+                    _threatEngine.RecordEvent(user.UserId, "ACCESS_DENIED", $"No active access grant for Vault {vac.VaultId}");
+                    return Deny(user.UserId, permissionCode, resource, "No active VaultAccess grant found");
+                }
+            }
+            else if (!permitted)
+            {
+                if (user.IsSystemAccount)
+                {
+                    usedOverride = true;
+                }
+                else
+                {
+                    _threatEngine.RecordEvent(user.UserId, "ACCESS_DENIED", $"Action {vac.RequestedAction} not granted in Vault {vac.VaultId}");
+                    return Deny(user.UserId, permissionCode, resource, $"Insufficient grant for {vac.RequestedAction}");
+                }
             }
         }
 
-        if (vault.Classification == VaultClassification.TopSecret && !vac.IsOtpVerifiedForTopSecret && !user.IsSystemAccount)
+        if (vault.Classification == VaultClassification.TopSecret && !vac.IsOtpVerifiedForTopSecret)
         {
-            _auditLogger.Log(user.UserId, permissionCode, resource, AuditResult.Denied, "Top Secret vault requires fresh OTP verification");
-            throw new AccessDeniedException("Top Secret vault access requires fresh OTP verification.", permissionCode, resource);
+            if (user.IsSystemAccount)
+            {
+                usedOverride = true;
+            }
+            else
+            {
+                _auditLogger.Log(user.UserId, permissionCode, resource, AuditResult.Denied, "Top Secret vault requires fresh OTP verification");
+                throw new AccessDeniedException("Top Secret vault access requires fresh OTP verification.", permissionCode, resource);
+            }
         }
 
         return true;

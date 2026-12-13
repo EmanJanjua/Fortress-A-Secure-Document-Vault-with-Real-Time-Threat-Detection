@@ -587,19 +587,19 @@ public class UserRepository : BaseRepository, IUserRepository
         Enum.TryParse<AccountStatus>(rdr.GetString(rdr.GetOrdinal("Status")), out var status);
         int threatScore = rdr.GetInt32(rdr.GetOrdinal("ThreatScore"));
         bool isSystemAccount = rdr.GetBoolean(rdr.GetOrdinal("IsSystemAccount"));
-        DateTime? expiryDate = rdr.IsDBNull(rdr.GetOrdinal("ExpiryDate")) ? null : rdr.GetDateTime(rdr.GetOrdinal("ExpiryDate"));
-        DateTime createdAt = rdr.GetDateTime(rdr.GetOrdinal("CreatedAt"));
-        DateTime? updatedAt = rdr.IsDBNull(rdr.GetOrdinal("UpdatedAt")) ? null : rdr.GetDateTime(rdr.GetOrdinal("UpdatedAt"));
-        DateTime? lastLoginAt = rdr.IsDBNull(rdr.GetOrdinal("LastLoginAt")) ? null : rdr.GetDateTime(rdr.GetOrdinal("LastLoginAt"));
+        DateTime? expiryDate = rdr.IsDBNull(rdr.GetOrdinal("ExpiryDate")) ? null : DateTime.SpecifyKind(rdr.GetDateTime(rdr.GetOrdinal("ExpiryDate")), DateTimeKind.Utc);
+        DateTime createdAt = DateTime.SpecifyKind(rdr.GetDateTime(rdr.GetOrdinal("CreatedAt")), DateTimeKind.Utc);
+        DateTime? updatedAt = rdr.IsDBNull(rdr.GetOrdinal("UpdatedAt")) ? null : DateTime.SpecifyKind(rdr.GetDateTime(rdr.GetOrdinal("UpdatedAt")), DateTimeKind.Utc);
+        DateTime? lastLoginAt = rdr.IsDBNull(rdr.GetOrdinal("LastLoginAt")) ? null : DateTime.SpecifyKind(rdr.GetDateTime(rdr.GetOrdinal("LastLoginAt")), DateTimeKind.Utc);
 
         byte failedAttempts = rdr.HasColumn("FailedLoginAttempts") && !rdr.IsDBNull(rdr.GetOrdinal("FailedLoginAttempts"))
             ? rdr.GetByte(rdr.GetOrdinal("FailedLoginAttempts")) : (byte)0;
         DateTime? lockoutExpiresAt = rdr.HasColumn("LockoutExpiresAt") && !rdr.IsDBNull(rdr.GetOrdinal("LockoutExpiresAt"))
-            ? rdr.GetDateTime(rdr.GetOrdinal("LockoutExpiresAt")) : null;
+            ? DateTime.SpecifyKind(rdr.GetDateTime(rdr.GetOrdinal("LockoutExpiresAt")), DateTimeKind.Utc) : null;
         string? lockoutReason = rdr.HasColumn("LockoutReason") && !rdr.IsDBNull(rdr.GetOrdinal("LockoutReason"))
             ? rdr.GetString(rdr.GetOrdinal("LockoutReason")) : null;
         DateTime? lockedAt = rdr.HasColumn("LockedAt") && !rdr.IsDBNull(rdr.GetOrdinal("LockedAt"))
-            ? rdr.GetDateTime(rdr.GetOrdinal("LockedAt")) : null;
+            ? DateTime.SpecifyKind(rdr.GetDateTime(rdr.GetOrdinal("LockedAt")), DateTimeKind.Utc) : null;
 
         return UserFactory.CreateUser(
             roleId, userId, fullName, email, emailNormalized, passwordHash, salt,
@@ -723,12 +723,17 @@ public class UserService : IUserService
 
     public IReadOnlyList<UserResponse> GetAllUsers(User actor)
     {
-        bool hasUserManage = _accessGuard.Check(actor, PermissionCodes.UserManage, "Users:List");
-        bool hasUserLock = _accessGuard.Check(actor, PermissionCodes.UserLock, "Users:List");
-        bool isVaultManager = actor.RoleId == (int)UserRole.VaultManager;
+        if (actor == null) throw new ArgumentNullException(nameof(actor));
 
-        if (!hasUserManage && !hasUserLock && !isVaultManager)
-            throw new AccessDeniedException("Permission denied to inspect user directory.", PermissionCodes.UserManage, "Users:List");
+        var perms = _userRepository.GetUserPermissions(actor.UserId);
+        string requiredPerm = actor.RoleId == (int)UserRole.VaultManager
+            ? PermissionCodes.VaultCreate
+            : (!actor.IsSystemAccount && !perms.Contains(PermissionCodes.UserManage, StringComparer.OrdinalIgnoreCase) && perms.Contains(PermissionCodes.UserLock, StringComparer.OrdinalIgnoreCase)
+                ? PermissionCodes.UserLock
+                : PermissionCodes.UserManage);
+
+        if (!_accessGuard.Check(actor, requiredPerm, "Users:List"))
+            throw new AccessDeniedException("Permission denied to inspect user directory.", requiredPerm, "Users:List");
 
         bool includeSecurityDetails = actor.IsSystemAccount
             || actor.RoleId == (int)UserRole.SuperUser
@@ -744,8 +749,17 @@ public class UserService : IUserService
     public UserResponse GetUserById(User actor, int targetUserId)
     {
         bool isSelf = actor.UserId == targetUserId;
-        if (!isSelf && !_accessGuard.Check(actor, PermissionCodes.UserManage, $"User:{targetUserId}"))
-            throw new AccessDeniedException("Permission denied to view user profile.", PermissionCodes.UserManage, $"User:{targetUserId}");
+        var perms = _userRepository.GetUserPermissions(actor.UserId);
+        string requiredPerm = actor.IsSystemAccount || perms.Contains(PermissionCodes.UserManage, StringComparer.OrdinalIgnoreCase)
+            ? PermissionCodes.UserManage
+            : (perms.Contains(PermissionCodes.UserLock, StringComparer.OrdinalIgnoreCase)
+                ? PermissionCodes.UserLock
+                : (perms.Contains(PermissionCodes.ThreatView, StringComparer.OrdinalIgnoreCase)
+                    ? PermissionCodes.ThreatView
+                    : PermissionCodes.UserManage));
+
+        if (!isSelf && !_accessGuard.Check(actor, requiredPerm, $"User:{targetUserId}"))
+            throw new AccessDeniedException("Permission denied to view user profile.", requiredPerm, $"User:{targetUserId}");
 
         User targetUser = _userRepository.GetById(targetUserId)
             ?? throw new KeyNotFoundException($"User #{targetUserId} was not found.");
@@ -801,7 +815,11 @@ public class UserService : IUserService
         if (targetUser.IsSystemAccount && request.RoleId != targetUser.RoleId)
             throw new AccessDeniedException("Protected Super User role cannot be demoted or changed.", PermissionCodes.RoleChange, $"User:{targetUserId}");
 
-        if (request.RoleId != targetUser.RoleId && !actor.IsSystemAccount)
+        int previousRoleId = targetUser.RoleId;
+        bool roleChanged = request.RoleId != previousRoleId;
+        bool roleOtpBypassed = false;
+
+        if (roleChanged && !actor.IsSystemAccount)
         {
             if (!_accessGuard.Check(actor, PermissionCodes.RoleChange, $"User:{targetUserId}"))
                 throw new AccessDeniedException("ROLE_CHANGE permission required.", PermissionCodes.RoleChange, $"User:{targetUserId}");
@@ -810,6 +828,10 @@ public class UserService : IUserService
                 throw new AccessDeniedException("Role changes require Step-Up OTP verification.", PermissionCodes.RoleChange, $"User:{targetUserId}");
 
             _otpService.VerifyOtp(actor.UserId, OtpPurpose.SENSITIVE_ACTION, request.StepUpOtp);
+        }
+        else if (roleChanged && actor.IsSystemAccount && string.IsNullOrWhiteSpace(request.StepUpOtp))
+        {
+            roleOtpBypassed = true;
         }
 
         if (!Enum.IsDefined(typeof(UserRole), request.RoleId))
@@ -826,7 +848,17 @@ public class UserService : IUserService
         targetUser.Status = targetUser.IsSystemAccount ? AccountStatus.Active : parsedStatus;
 
         _userRepository.Update(targetUser);
-        _auditLogger.Log(actor.UserId, "USER_UPDATED", $"UserId:{targetUserId}|Role:{targetUser.RoleId}|Status:{targetUser.Status}", AuditResult.Allowed, null, actor.IsSystemAccount);
+        if (roleChanged)
+        {
+            _auditLogger.Log(
+                actor.UserId,
+                "ROLE_CHANGED",
+                $"UserId:{targetUserId}|{RoleNames.FromRoleId(previousRoleId)}->{RoleNames.FromRoleId(targetUser.RoleId)}",
+                AuditResult.Allowed,
+                null,
+                roleOtpBypassed);
+        }
+        _auditLogger.Log(actor.UserId, "USER_UPDATED", $"UserId:{targetUserId}|Role:{targetUser.RoleId}|Status:{targetUser.Status}", AuditResult.Allowed, null, roleOtpBypassed);
         return MapResponse(targetUser, includeSecurityDetails: true);
     }
 
@@ -850,12 +882,15 @@ public class UserService : IUserService
             ?? throw new KeyNotFoundException($"User #{targetUserId} was not found.");
 
         if (targetUser.IsSystemAccount)
+        {
+            _auditLogger.Log(actor.UserId, "ACCOUNT_LOCKED", $"UserId:{targetUserId}|Protected SuperUser", AuditResult.Denied);
             throw new AccessDeniedException("The system Super User cannot be locked.", PermissionCodes.UserLock, $"User:{targetUserId}");
+        }
 
         string resolvedReason = string.IsNullOrWhiteSpace(reason) ? "Security administrator lock" : reason.Trim();
         _userRepository.LockUser(targetUserId, resolvedReason);
         _sessionRevoker.RevokeAllForUser(targetUserId);
-        _auditLogger.Log(actor.UserId, "ACCOUNT_LOCKED", $"UserId:{targetUserId}|{resolvedReason}", AuditResult.Allowed, null, actor.IsSystemAccount);
+        _auditLogger.Log(actor.UserId, "ACCOUNT_LOCKED", $"UserId:{targetUserId}|{resolvedReason}", AuditResult.Allowed);
     }
 
     public void UnlockUser(User actor, int targetUserId, bool resetThreatScore)
@@ -866,12 +901,13 @@ public class UserService : IUserService
         if (_userRepository.GetById(targetUserId) == null)
             throw new KeyNotFoundException($"User #{targetUserId} was not found.");
 
-        _userRepository.UpdateStatus(targetUserId, AccountStatus.Active.ToString());
-        _userRepository.UpdateFailedLoginState(targetUserId, 0, null);
         if (resetThreatScore)
             _userRepository.UpdateThreatScore(targetUserId, 0);
 
-        _auditLogger.Log(actor.UserId, "ACCOUNT_UNLOCKED", $"UserId:{targetUserId}|ResetScore:{resetThreatScore}", AuditResult.Allowed, null, actor.IsSystemAccount);
+        _userRepository.UpdateStatus(targetUserId, AccountStatus.Active.ToString());
+        _userRepository.UpdateFailedLoginState(targetUserId, 0, null);
+
+        _auditLogger.Log(actor.UserId, "ACCOUNT_UNLOCKED", $"UserId:{targetUserId}|ResetScore:{resetThreatScore}", AuditResult.Allowed);
     }
 
     public RoleMatrixResponse GetRoleMatrix(User actor)
@@ -916,14 +952,26 @@ public class UserService : IUserService
 public class UsersController : ControllerBase
 {
     private readonly IUserService _userService;
+    private readonly IUserRepository? _userRepository;
+    private readonly DatabaseConnection? _db;
 
-    public UsersController(IUserService userService) => _userService = userService;
+    public UsersController(
+        IUserService userService,
+        IUserRepository? userRepository = null,
+        DatabaseConnection? db = null)
+    {
+        _userService = userService;
+        _userRepository = userRepository;
+        _db = db;
+    }
 
     [HttpGet]
     public IActionResult GetUsers()
     {
         var actor = CurrentUser();
         if (actor == null) return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+
+        ExpireOverdueGuests();
         return Ok(_userService.GetAllUsers(actor));
     }
 
@@ -933,8 +981,104 @@ public class UsersController : ControllerBase
         var actor = CurrentUser();
         if (actor == null) return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
 
-        try { return Ok(_userService.GetUserById(actor, userId)); }
+        ExpireOverdueGuests();
+
+        try
+        {
+            var u = _userService.GetUserById(actor, userId);
+            var permissions = _userRepository?.GetUserPermissions(userId) ?? Array.Empty<string>();
+            var threatEvents = LoadRecentThreatEvents(userId);
+            var loginAttempts = LoadRecentLoginAttempts(userId);
+
+            return Ok(new
+            {
+                u.UserId,
+                u.FullName,
+                u.Email,
+                u.RoleId,
+                u.RoleName,
+                u.Status,
+                u.ExpiryDate,
+                u.ThreatScore,
+                u.FailedLoginAttempts,
+                u.LockoutExpiresAt,
+                u.IsSystemAccount,
+                u.CreatedAt,
+                u.LastLoginAt,
+                permissions,
+                threatEvents,
+                loginAttempts
+            });
+        }
         catch (KeyNotFoundException ex) { return NotFound(new ApiErrorResponse(404, "NOT_FOUND", ex.Message)); }
+    }
+
+    private List<object> LoadRecentThreatEvents(int userId)
+    {
+        var list = new List<object>();
+        if (_db == null) return list;
+
+        try
+        {
+            using var conn = _db.CreateAndOpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                SELECT TOP 20 EventId, EventType, Points, Description, CreatedAt
+                FROM dbo.ThreatEvents
+                WHERE UserId = @UserId
+                ORDER BY CreatedAt DESC;";
+            cmd.Parameters.AddWithValue("@UserId", userId);
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                list.Add(new
+                {
+                    eventId = reader.GetInt32(0),
+                    eventType = reader.GetString(1),
+                    points = reader.GetInt32(2),
+                    description = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                    createdAt = DateTime.SpecifyKind(reader.GetDateTime(4), DateTimeKind.Utc)
+                });
+            }
+        }
+        catch { /* Keep user details accessible if table empty */ }
+
+        return list;
+    }
+
+    private List<object> LoadRecentLoginAttempts(int userId)
+    {
+        var list = new List<object>();
+        if (_db == null) return list;
+
+        try
+        {
+            using var conn = _db.CreateAndOpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                SELECT TOP 20 AttemptId, Success, DeviceName, IpAddress, Timestamp
+                FROM dbo.LoginAttempts
+                WHERE UserId = @UserId
+                ORDER BY Timestamp DESC;";
+            cmd.Parameters.AddWithValue("@UserId", userId);
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                list.Add(new
+                {
+                    attemptId = reader.GetInt32(0),
+                    success = reader.GetBoolean(1),
+                    deviceName = reader.IsDBNull(2) ? "Unknown" : reader.GetString(2),
+                    ipAddress = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                    timestamp = DateTime.SpecifyKind(reader.GetDateTime(4), DateTimeKind.Utc)
+                });
+            }
+        }
+        catch { /* Keep user details accessible if table empty */ }
+
+        return list;
     }
 
     [HttpPost]
@@ -1000,6 +1144,31 @@ public class UsersController : ControllerBase
     }
 
     private User? CurrentUser() => HttpContext.Items[SecurityDefaults.CurrentUserItemKey] as User;
+
+    private void ExpireOverdueGuests()
+    {
+        if (_db == null)
+            return;
+
+        try
+        {
+            using var conn = _db.CreateAndOpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                UPDATE dbo.Users
+                SET Status = 'Expired',
+                    UpdatedAt = SYSUTCDATETIME()
+                WHERE RoleId = 5
+                  AND Status = 'Active'
+                  AND ExpiryDate IS NOT NULL
+                  AND ExpiryDate <= SYSUTCDATETIME();";
+            cmd.ExecuteNonQuery();
+        }
+        catch
+        {
+            // Preserve directory availability if guest expiry update cannot execute.
+        }
+    }
 }
 
 [ApiController]

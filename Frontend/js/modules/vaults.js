@@ -66,9 +66,9 @@ async function renderVaultList(user) {
           <input id="v-search" class="form-control" style="width:240px;" placeholder="Search vaults..." value="${esc(search)}" />
           <select id="v-class-filter" class="form-select" style="width:185px;">
             <option value="">All Classifications</option>
-            <option value="Normal" ${classFilter==="Normal"?"selected":""}>Normal</option>
-            <option value="Confidential" ${classFilter==="Confidential"?"selected":""}>Confidential</option>
-            <option value="TopSecret" ${classFilter==="TopSecret"?"selected":""}>Top Secret</option>
+            <option value="Normal" ${classFilter === "Normal" ? "selected" : ""}>Normal</option>
+            <option value="Confidential" ${classFilter === "Confidential" ? "selected" : ""}>Confidential</option>
+            <option value="TopSecret" ${classFilter === "TopSecret" ? "selected" : ""}>Top Secret</option>
           </select>
         </div>
         ${canCreate ? `<button type="button" class="btn btn-primary" id="btn-create-vault">+ Create Vault</button>` : ""}
@@ -83,7 +83,7 @@ async function renderVaultList(user) {
                 ${classificationBadge(v.classification)}
               </div>
               <p class="text-muted" style="font-size:13px; min-height:38px; margin-bottom:12px;">${esc(v.description || "No description.")}</p>
-              <div class="form-hint" style="margin-bottom:12px;">Created: ${formatUtc(v.createdAt)} &bull; Canonical ID: <code>${esc(v.classification)}</code></div>
+              <div class="form-hint" style="margin-bottom:12px;">Owner: ${esc(v.ownerName || "System")} &bull; Created: ${formatUtc(v.createdAt)}</div>
               <div class="table-actions">
                 <button type="button" class="btn btn-primary btn-sm" data-open-files="${v.vaultId}">Open Files</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-vault-details="${v.vaultId}">Details</button>
@@ -129,11 +129,11 @@ function openVaultFormModal(existingVault, onSaved) {
       <div class="form-group">
         <label class="form-label" for="m-vault-class">Security Classification</label>
         <select id="m-vault-class" class="form-select">
-          <option value="Normal" ${existingVault?.classification==="Normal"?"selected":""}>Normal (Standard VaultAccess)</option>
-          <option value="Confidential" ${existingVault?.classification==="Confidential"?"selected":""}>Confidential (Restricted ACL)</option>
-          <option value="TopSecret" ${existingVault?.classification==="TopSecret"?"selected":""}>Top Secret (Requires Step-Up OTP)</option>
+          <option value="Normal" ${existingVault?.classification === "Normal" ? "selected" : ""}>Normal (Standard VaultAccess)</option>
+          <option value="Confidential" ${existingVault?.classification === "Confidential" ? "selected" : ""}>Confidential (Restricted ACL)</option>
+          <option value="TopSecret" ${existingVault?.classification === "TopSecret" ? "selected" : ""}>Top Secret (Requires Step-Up OTP)</option>
         </select>
-        <span class="form-hint">UI displays "Top Secret"; backend canonical value is <code>TopSecret</code>.</span>
+        <span class="form-hint">Top Secret vaults require fresh 6-digit OTP verification before viewing or downloading.</span>
       </div>
       ${isEdit ? `
         <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0;">
@@ -173,7 +173,11 @@ function openVaultFormModal(existingVault, onSaved) {
 
 async function renderVaultDetails(user) {
   const root = document.getElementById("vaults-root");
-  const vid = Number(getQueryParam("vaultId")) || 1;
+  const vid = Number(getQueryParam("vaultId"));
+  if (!vid) {
+    root.innerHTML = `<div class="empty-state">No vault selected. Open a vault from Document Vaults to inspect its details.</div>`;
+    return;
+  }
   const v = await api.getVaultById(vid);
   const canManage = user.isSystemAccount || v.ownerId === user.userId;
 
@@ -191,7 +195,7 @@ async function renderVaultDetails(user) {
       <div class="grid-3" style="margin-bottom:16px;">
         <div class="kpi-card"><span class="kpi-label">Active Files</span><span class="kpi-value">${v.fileCount}</span></div>
         <div class="kpi-card"><span class="kpi-label">Total Storage</span><span class="kpi-value">${formatBytes(v.totalSizeBytes)}</span></div>
-        <div class="kpi-card"><span class="kpi-label">Your Rights</span><span class="kpi-value" style="font-size:14px;">${Object.entries(v.myAccess).filter(([,val])=>val).map(([k])=>k.replace("can","")).join(", ") || "None"}</span></div>
+        <div class="kpi-card"><span class="kpi-label">Your Rights</span><span class="kpi-value" style="font-size:14px;">${Object.entries(v.myAccess).filter(([, val]) => val).map(([k]) => k.replace("can", "")).join(", ") || "None"}</span></div>
       </div>
       <div class="table-actions">
         <button type="button" class="btn btn-primary" id="vd-open-files">Open File Explorer</button>
@@ -221,7 +225,7 @@ async function renderVaultAccess(user) {
         <div class="toolbar-filters">
           <label class="form-label" for="va-vault-select">Vault:</label>
           <select id="va-vault-select" class="form-select" style="width:280px;">
-            ${vaults.map(v => `<option value="${v.vaultId}" ${v.vaultId===vid?"selected":""}>${esc(v.name)}</option>`).join("")}
+            ${vaults.map(v => `<option value="${v.vaultId}" ${v.vaultId === vid ? "selected" : ""}>${esc(v.name)}</option>`).join("")}
           </select>
           ${classificationBadge(vault.classification)}
         </div>
@@ -296,7 +300,7 @@ function openGrantModal(vaultId, users, existing, onDone) {
       <div class="form-group">
         <label class="form-label" for="g-user">Target User</label>
         <select id="g-user" class="form-select" ${existing ? "disabled" : ""}>
-          ${users.filter(u => !u.isSystemAccount && u.roleId !== 6 && u.roleId !== 2).map(u => `<option value="${u.userId}" ${existing?.userId===u.userId?"selected":""}>${esc(u.fullName)} (${esc(u.email)})</option>`).join("")}
+          ${users.filter(u => !u.isSystemAccount && u.roleId !== 6 && u.roleId !== 2).map(u => `<option value="${u.userId}" ${existing?.userId === u.userId ? "selected" : ""}>${esc(u.fullName)} (${esc(u.email)})</option>`).join("")}
         </select>
       </div>
       ${[

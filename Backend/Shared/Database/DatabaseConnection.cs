@@ -11,7 +11,7 @@ public class DatabaseConnection
     private readonly string _connectionString;
 
     public const string DefaultConnectionString =
-        "Server=.\\SQLEXPRESS;Database=FortressDB;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=True;Encrypt=False;";
+        "Server=.\\SQLEXPRESS;Database=FortressDB;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=True;Encrypt=False;Connect Timeout=45;Min Pool Size=2;";
 
     public DatabaseConnection(string? connectionString = null)
     {

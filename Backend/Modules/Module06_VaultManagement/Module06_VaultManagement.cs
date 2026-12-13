@@ -224,8 +224,8 @@ public class VaultRepository : BaseRepository, IVaultRepository
             Classification = classification,
             OwnerId = rdr.GetInt32(rdr.GetOrdinal("OwnerId")),
             IsActive = rdr.GetBoolean(rdr.GetOrdinal("IsActive")),
-            CreatedAt = rdr.GetDateTime(rdr.GetOrdinal("CreatedAt")),
-            UpdatedAt = rdr.IsDBNull(rdr.GetOrdinal("UpdatedAt")) ? null : rdr.GetDateTime(rdr.GetOrdinal("UpdatedAt"))
+            CreatedAt = DateTime.SpecifyKind(rdr.GetDateTime(rdr.GetOrdinal("CreatedAt")), DateTimeKind.Utc),
+            UpdatedAt = rdr.IsDBNull(rdr.GetOrdinal("UpdatedAt")) ? null : DateTime.SpecifyKind(rdr.GetDateTime(rdr.GetOrdinal("UpdatedAt")), DateTimeKind.Utc)
         };
     }
 
@@ -237,7 +237,7 @@ public class VaultRepository : BaseRepository, IVaultRepository
         CanDownload = rdr.GetBoolean(rdr.GetOrdinal("CanDownload")),
         CanUpload = rdr.GetBoolean(rdr.GetOrdinal("CanUpload")),
         CanShare = rdr.GetBoolean(rdr.GetOrdinal("CanShare")),
-        GrantedAt = rdr.GetDateTime(rdr.GetOrdinal("GrantedAt")),
+        GrantedAt = DateTime.SpecifyKind(rdr.GetDateTime(rdr.GetOrdinal("GrantedAt")), DateTimeKind.Utc),
         GrantedBy = rdr.GetInt32(rdr.GetOrdinal("GrantedBy")),
         ExpiresAt = rdr.HasColumn("ExpiresAt") && !rdr.IsDBNull(rdr.GetOrdinal("ExpiresAt"))
             ? DateTime.SpecifyKind(rdr.GetDateTime(rdr.GetOrdinal("ExpiresAt")), DateTimeKind.Utc)
@@ -332,7 +332,8 @@ public class VaultService : IVaultService
         vault.UpdatedAt = DateTime.UtcNow;
 
         _vaultRepository.UpdateVault(vault);
-        _auditLogger.Log(user.UserId, "VAULT_UPDATE", $"VaultId:{vaultId}|Classification:{classification}", AuditResult.Allowed);
+        bool isOverride = user.IsSystemAccount && vault.OwnerId != user.UserId;
+        _auditLogger.Log(user.UserId, "VAULT_UPDATE", $"VaultId:{vaultId}|Classification:{classification}", AuditResult.Allowed, null, isOverride);
         return vault;
     }
 
@@ -368,7 +369,7 @@ public class VaultService : IVaultService
 
     public void GrantAccess(User owner, int vaultId, int targetUserId, bool canView, bool canDownload, bool canUpload, bool canShare, DateTime? expiresAt = null)
     {
-        RequireOwnerOrAdmin(owner, vaultId, "Only the vault owner or Super User can assign vault permissions.");
+        var vault = RequireOwnerOrAdmin(owner, vaultId, "Only the vault owner or Super User can assign vault permissions.");
 
         _vaultRepository.SetAccess(new VaultAccess
         {
@@ -383,14 +384,16 @@ public class VaultService : IVaultService
             ExpiresAt = expiresAt
         });
 
-        _auditLogger.Log(owner.UserId, "VAULT_PERMISSION_GRANT", $"Vault:{vaultId}|TargetUser:{targetUserId}", AuditResult.Allowed);
+        bool isOverride = owner.IsSystemAccount && vault.OwnerId != owner.UserId;
+        _auditLogger.Log(owner.UserId, "VAULT_PERMISSION_GRANT", $"Vault:{vaultId}|TargetUser:{targetUserId}", AuditResult.Allowed, null, isOverride);
     }
 
     public void RevokeAccess(User owner, int vaultId, int targetUserId)
     {
-        RequireOwnerOrAdmin(owner, vaultId, "Only the vault owner or Super User can revoke vault permissions.");
+        var vault = RequireOwnerOrAdmin(owner, vaultId, "Only the vault owner or Super User can revoke vault permissions.");
         _vaultRepository.RemoveAccess(vaultId, targetUserId);
-        _auditLogger.Log(owner.UserId, "VAULT_PERMISSION_REVOKE", $"Vault:{vaultId}|TargetUser:{targetUserId}", AuditResult.Allowed);
+        bool isOverride = owner.IsSystemAccount && vault.OwnerId != owner.UserId;
+        _auditLogger.Log(owner.UserId, "VAULT_PERMISSION_REVOKE", $"Vault:{vaultId}|TargetUser:{targetUserId}", AuditResult.Allowed, null, isOverride);
     }
 
     private Vault RequireOwnerOrAdmin(User actor, int vaultId, string deniedMessage)
@@ -398,7 +401,10 @@ public class VaultService : IVaultService
         if (actor == null) throw new ArgumentNullException(nameof(actor));
         var vault = _vaultRepository.GetById(vaultId) ?? throw new FortressException("Vault not found.");
         if (vault.OwnerId != actor.UserId && !actor.IsSystemAccount)
+        {
+            _auditLogger.Log(actor.UserId, "VAULT_OWNERSHIP_CHECK", $"VaultId:{vaultId}", AuditResult.Denied, deniedMessage);
             throw new AccessDeniedException(deniedMessage);
+        }
         return vault;
     }
 }
@@ -412,11 +418,19 @@ public class VaultsController : ControllerBase
 {
     private readonly IVaultService _vaultService;
     private readonly IVaultRepository _vaultRepository;
+    private readonly IUserRepository? _userRepository;
+    private readonly IFileRepository? _fileRepository;
 
-    public VaultsController(IVaultService vaultService, IVaultRepository vaultRepository)
+    public VaultsController(
+        IVaultService vaultService,
+        IVaultRepository vaultRepository,
+        IUserRepository? userRepository = null,
+        IFileRepository? fileRepository = null)
     {
         _vaultService = vaultService;
         _vaultRepository = vaultRepository;
+        _userRepository = userRepository;
+        _fileRepository = fileRepository;
     }
 
     [HttpGet]
@@ -466,7 +480,33 @@ public class VaultsController : ControllerBase
     {
         var user = CurrentUser();
         if (user == null) return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
-        return Ok(_vaultService.GetAccessList(user, vaultId));
+
+        var grants = _vaultService.GetAccessList(user, vaultId);
+        var shaped = new List<object>();
+
+        foreach (VaultAccess grant in grants)
+        {
+            var target = _userRepository?.GetById(grant.UserId);
+            var granter = _userRepository?.GetById(grant.GrantedBy);
+            shaped.Add(new
+            {
+                grant.VaultId,
+                grant.UserId,
+                userName = target?.FullName ?? $"User #{grant.UserId}",
+                userEmail = target?.Email ?? "",
+                roleName = target != null ? RoleNames.FromRoleId(target.RoleId) : "Member",
+                grant.CanView,
+                grant.CanDownload,
+                grant.CanUpload,
+                grant.CanShare,
+                grant.GrantedAt,
+                grant.GrantedBy,
+                grantedByName = granter?.FullName ?? $"User #{grant.GrantedBy}",
+                grant.ExpiresAt
+            });
+        }
+
+        return Ok(shaped);
     }
 
     [HttpPost("{vaultId:int}/access")]
@@ -502,6 +542,17 @@ public class VaultsController : ControllerBase
     {
         bool full = user.IsSystemAccount || v.OwnerId == user.UserId;
         var access = full ? null : _vaultRepository.GetAccess(v.VaultId, user.UserId);
+        var owner = _userRepository?.GetById(v.OwnerId);
+        var files = _fileRepository?.GetFilesByVault(v.VaultId);
+
+        int fileCount = files?.Count ?? 0;
+        long totalSizeBytes = 0;
+        if (files != null)
+        {
+            foreach (VaultFile f in files)
+                totalSizeBytes += f.SizeBytes;
+        }
+
         return new
         {
             v.VaultId,
@@ -509,6 +560,9 @@ public class VaultsController : ControllerBase
             v.Description,
             classification = v.Classification.ToString(),
             v.OwnerId,
+            ownerName = owner?.FullName ?? $"User #{v.OwnerId}",
+            fileCount,
+            totalSizeBytes,
             v.IsActive,
             v.CreatedAt,
             v.UpdatedAt,

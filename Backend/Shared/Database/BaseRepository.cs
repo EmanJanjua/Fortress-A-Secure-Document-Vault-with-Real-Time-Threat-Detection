@@ -69,7 +69,7 @@ public abstract class BaseRepository
 
     private static SqlCommand CreateCommand(string sql, SqlParameter[]? parameters, CommandType commandType, SqlConnection conn, SqlTransaction? trans)
     {
-        var cmd = new SqlCommand(sql, conn, trans) { CommandType = commandType };
+        var cmd = new SqlCommand(sql, conn, trans) { CommandType = commandType, CommandTimeout = 60 };
         if (parameters != null && parameters.Length > 0)
         {
             foreach (var p in parameters)

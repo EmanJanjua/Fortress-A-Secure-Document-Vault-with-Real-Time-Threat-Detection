@@ -129,8 +129,8 @@ async function renderFileExplorer(user) {
                   <td><strong>${esc(f.fileName)}</strong><div class="form-hint">By ${esc(f.uploadedByName)}</div></td>
                   <td class="mono">${esc(f.extension)}</td>
                   <td>${formatBytes(f.sizeBytes)}</td>
-                  <td><span class="badge badge-info">v${f.versionCount}</span></td>
-                  <td class="mono">${esc(f.fileHashHex.slice(0, 12))}...</td>
+                  <td><span class="badge badge-info">v${f.versionCount ?? 1}</span></td>
+                  <td class="mono">${esc((f.fileHashHex || "").slice(0, 12))}...</td>
                   <td class="text-muted">${formatUtc(f.uploadedAt)}</td>
                   <td>${statusBadge(f.status)}</td>
                   <td>
@@ -163,7 +163,7 @@ async function renderFileExplorer(user) {
     root.querySelectorAll("[data-file-dl]").forEach(b => b.addEventListener("click", async () => {
       try {
         const res = await fetchWithStepUp(selectedVaultId, otp => api.downloadFile(b.dataset.fileDl, otp));
-        showToast(`Verified SHA-256 & Downloaded (Demo): ${res.fileName} (${formatBytes(res.sizeBytes)})`, "success");
+        showToast(`Downloaded: ${res.fileName} (${formatBytes(res.sizeBytes)})`, "success");
       } catch (err) {
         showToast(err.message, "danger");
       }
@@ -249,77 +249,109 @@ function openUploadModal(vaultId, existingFileId, onDone) {
 
 async function renderFileDetails(user) {
   const root = document.getElementById("files-root");
-  const fid = Number(getQueryParam("fileId")) || 1;
-  const file = await fetchWithStepUp(0, async () => {
-    const dbFile = await api.getFileById(fid, topSecretOtpCache.get(fid) || "000000");
-    return dbFile;
-  }).catch(async err => {
+  const fid = Number(getQueryParam("fileId"));
+  if (!fid) {
+    root.innerHTML = `<div class="empty-state">No file selected. Open a document from File Explorer to inspect its SHA-256 digest.</div>`;
+    return;
+  }
+
+  let file;
+  try {
+    file = await api.getFileById(fid, topSecretOtpCache.get(fid) || null);
+  } catch (err) {
     if (err.status === 403 && err.details?.requiresStepUpOtp) {
       const otp = await promptStepUpOtpModal("Top Secret file inspection requires Step-Up OTP.", () => api.sendOtp("SENSITIVE_ACTION"));
-      return api.getFileById(fid, otp);
+      file = await api.getFileById(fid, otp);
+      if (file?.vaultId) topSecretOtpCache.set(Number(file.vaultId), otp);
+    } else {
+      throw err;
     }
-    throw err;
-  });
+  }
 
   const vault = await api.getVaultById(file.vaultId);
+  let integrity = null;
+  try {
+    integrity = await fetchWithStepUp(file.vaultId, otp => api.verifyFileIntegrity(file.fileId, otp));
+  } catch (err) {
+    integrity = { isIntact: false, status: "Error", message: err?.message || "Could not verify file integrity." };
+  }
 
-  root.innerHTML = `
-    <div class="frost-panel-strong" style="margin-bottom:18px;">
-      <div class="panel-header">
-        <div>
-          <h2 style="font-size:19px; font-weight:700;">${esc(file.fileName)}</h2>
-          <p class="form-hint">Vault: ${esc(file.vaultName)} &bull; Uploaded by ${esc(file.uploadedByName)} on ${formatUtc(file.uploadedAt)}</p>
+  function renderView() {
+    const intact = Boolean(integrity?.isIntact);
+    const statusColor = intact ? "var(--status-success-text)" : "var(--status-danger-text)";
+    const statusLabel = intact ? "SHA-256 Verified" : (integrity?.status || "Verification Failed");
+
+    root.innerHTML = `
+      <div class="frost-panel-strong" style="margin-bottom:18px;">
+        <div class="panel-header">
+          <div>
+            <h2 style="font-size:19px; font-weight:700;">${esc(file.fileName)}</h2>
+            <p class="form-hint">Vault: ${esc(file.vaultName)} &bull; Uploaded by ${esc(file.uploadedByName)} on ${formatUtc(file.uploadedAt)}</p>
+          </div>
+          <div style="display:flex; gap:8px;">
+            ${classificationBadge(file.vaultClassification)}
+            ${statusBadge(file.status)}
+          </div>
         </div>
-        <div style="display:flex; gap:8px;">
-          ${classificationBadge(file.vaultClassification)}
-          ${statusBadge(file.status)}
+
+        <div class="grid-3" style="margin-bottom:16px;">
+          <div class="kpi-card"><span class="kpi-label">File Size</span><span class="kpi-value" style="font-size:18px;">${formatBytes(file.sizeBytes)}</span><span class="kpi-meta">${esc(file.extension)}</span></div>
+          <div class="kpi-card"><span class="kpi-label">Current Version</span><span class="kpi-value" style="font-size:18px;">v${file.versions[0]?.versionNumber || 1}</span><span class="kpi-meta">${file.versions.length} total revision(s)</span></div>
+          <div class="kpi-card"><span class="kpi-label">Integrity Check</span><span class="kpi-value" style="font-size:16px; color:${statusColor};">${esc(statusLabel)}</span><span class="kpi-meta">${esc(integrity?.message || "Checked against VaultStorage")}</span></div>
+        </div>
+
+        <div class="beige-panel" style="margin-bottom:16px;">
+          <div class="form-label">Recorded SHA-256 Integrity Digest</div>
+          <div class="mono" style="word-break:break-all; margin-top:4px; background:var(--panel-frost); padding:8px 10px; border-radius:6px; border:1px solid var(--border-frost);">${esc(file.fileHashHex)}</div>
+          ${integrity?.actualHashHex ? `<div class="form-hint" style="margin-top:6px;">Actual Disk SHA-256: <span class="mono">${esc(integrity.actualHashHex)}</span></div>` : ""}
+        </div>
+
+        <div class="table-actions">
+          <button type="button" class="btn btn-secondary" id="fd-verify-btn">Verify Integrity Now</button>
+          ${vault.myAccess.canDownload ? `<button type="button" class="btn btn-primary" id="fd-dl-btn">Download Document</button>` : ""}
+          ${user.roleId !== 5 ? `<button type="button" class="btn btn-secondary" id="fd-ver-btn">Version History</button>` : ""}
+          ${vault.myAccess.canShare ? `<button type="button" class="btn btn-secondary" id="fd-share-btn">Share File (OTP)</button>` : ""}
+          ${vault.myAccess.canUpload ? `<button type="button" class="btn btn-ghost" id="fd-edit-btn">Edit Metadata</button>` : ""}
+          ${vault.myAccess.canUpload ? `<button type="button" class="btn btn-ghost" id="fd-del-btn" style="color:var(--status-danger-text);">Delete File</button>` : ""}
         </div>
       </div>
+    `;
 
-      <div class="grid-3" style="margin-bottom:16px;">
-        <div class="kpi-card"><span class="kpi-label">File Size</span><span class="kpi-value" style="font-size:18px;">${formatBytes(file.sizeBytes)}</span><span class="kpi-meta">${esc(file.extension)}</span></div>
-        <div class="kpi-card"><span class="kpi-label">Current Version</span><span class="kpi-value" style="font-size:18px;">v${file.versions[0]?.versionNumber || 1}</span><span class="kpi-meta">${file.versions.length} total revision(s)</span></div>
-        <div class="kpi-card"><span class="kpi-label">Integrity Check</span><span class="kpi-value" style="font-size:16px; color:var(--status-success-text);">SHA-256 Verified</span><span class="kpi-meta">Magic bytes validated</span></div>
-      </div>
-
-      <div class="beige-panel" style="margin-bottom:16px;">
-        <div class="form-label">SHA-256 Integrity Digest</div>
-        <div class="mono" style="word-break:break-all; margin-top:4px; background:var(--panel-frost); padding:8px 10px; border-radius:6px; border:1px solid var(--border-frost);">${esc(file.fileHashHex)}</div>
-      </div>
-
-      <div class="table-actions">
-        ${vault.myAccess.canDownload ? `<button type="button" class="btn btn-primary" id="fd-dl-btn">Download Document</button>` : ""}
-        ${user.roleId !== 5 ? `<button type="button" class="btn btn-secondary" id="fd-ver-btn">Version History</button>` : ""}
-        ${vault.myAccess.canShare ? `<button type="button" class="btn btn-secondary" id="fd-share-btn">Share File (OTP)</button>` : ""}
-        ${vault.myAccess.canUpload ? `<button type="button" class="btn btn-ghost" id="fd-edit-btn">Edit Metadata</button>` : ""}
-        ${vault.myAccess.canUpload ? `<button type="button" class="btn btn-ghost" id="fd-del-btn" style="color:var(--status-danger-text);">Delete File</button>` : ""}
-      </div>
-    </div>
-  `;
-
-  document.getElementById("fd-dl-btn")?.addEventListener("click", async () => {
-    try {
-      const res = await fetchWithStepUp(file.vaultId, otp => api.downloadFile(file.fileId, otp));
-      showToast(`Verified SHA-256 & Downloaded (Demo): ${res.fileName}`, "success");
-    } catch (err) {
-      showToast(err.message, "danger");
-    }
-  });
-  document.getElementById("fd-ver-btn")?.addEventListener("click", () => navigateTo("pages/files/file-versions.html", { fileId: file.fileId }));
-  document.getElementById("fd-share-btn")?.addEventListener("click", () => navigateTo("pages/sharing/share-links.html", { createForFileId: file.fileId }));
-  document.getElementById("fd-edit-btn")?.addEventListener("click", () => openEditFileModal(file, () => renderFileDetails(user)));
-  document.getElementById("fd-del-btn")?.addEventListener("click", () => {
-    confirmDialog({
-      title: "Delete Document",
-      message: `Soft-delete "${file.fileName}"? SQL Status will become 'Deleted' and physical vault storage will be cleaned up.`,
-      confirmLabel: "Delete File",
-      onConfirm: async () => {
-        await api.deleteFile(file.fileId);
-        showToast("File soft-deleted.", "warn");
-        navigateTo("pages/files/file-explorer.html", { vaultId: file.vaultId });
+    document.getElementById("fd-verify-btn")?.addEventListener("click", async () => {
+      try {
+        integrity = await fetchWithStepUp(file.vaultId, otp => api.verifyFileIntegrity(file.fileId, otp));
+        renderView();
+        showToast(integrity.message, integrity.isIntact ? "success" : "danger");
+      } catch (err) {
+        showToast(err?.message || "Verification failed.", "danger");
       }
     });
-  });
+    document.getElementById("fd-dl-btn")?.addEventListener("click", async () => {
+      try {
+        const res = await fetchWithStepUp(file.vaultId, otp => api.downloadFile(file.fileId, otp));
+        showToast(`Downloaded: ${res.fileName}`, "success");
+      } catch (err) {
+        showToast(err.message, "danger");
+      }
+    });
+    document.getElementById("fd-ver-btn")?.addEventListener("click", () => navigateTo("pages/files/file-versions.html", { fileId: file.fileId }));
+    document.getElementById("fd-share-btn")?.addEventListener("click", () => navigateTo("pages/sharing/share-links.html", { createForFileId: file.fileId }));
+    document.getElementById("fd-edit-btn")?.addEventListener("click", () => openEditFileModal(file, () => renderFileDetails(user)));
+    document.getElementById("fd-del-btn")?.addEventListener("click", () => {
+      confirmDialog({
+        title: "Delete Document",
+        message: `Soft-delete "${file.fileName}"? SQL Status will become 'Deleted' and physical vault storage will be cleaned up.`,
+        confirmLabel: "Delete File",
+        onConfirm: async () => {
+          await api.deleteFile(file.fileId);
+          showToast("File soft-deleted.", "warn");
+          navigateTo("pages/files/file-explorer.html", { vaultId: file.vaultId });
+        }
+      });
+    });
+  }
+
+  renderView();
 }
 
 function openEditFileModal(file, onDone) {
@@ -329,7 +361,7 @@ function openEditFileModal(file, onDone) {
       <div class="form-group">
         <label class="form-label" for="ef-name">Display File Name</label>
         <input id="ef-name" class="form-control" value="${esc(file.fileName)}" />
-        <span class="form-hint">Prototype metadata rename (requires <code>PUT /api/files/{fileId}</code> on live API).</span>
+        <span class="form-hint">Update document display name via <code>PUT /api/files/{fileId}</code>.</span>
       </div>
     `,
     footerHtml: `
@@ -354,8 +386,23 @@ function openEditFileModal(file, onDone) {
 
 async function renderFileVersions(user) {
   const root = document.getElementById("files-root");
-  const fid = Number(getQueryParam("fileId")) || 1;
-  const file = await api.getFileById(fid, "000000");
+  const fid = Number(getQueryParam("fileId"));
+  if (!fid) {
+    root.innerHTML = `<div class="empty-state">No file selected. Open a document from File Explorer to view its version history.</div>`;
+    return;
+  }
+  let file;
+  try {
+    file = await api.getFileById(fid, null);
+  } catch (err) {
+    if (err.status === 403 && err.details?.requiresStepUpOtp) {
+      const otp = await promptStepUpOtpModal("Top Secret version history requires Step-Up OTP.", () => api.sendOtp("SENSITIVE_ACTION"));
+      file = await api.getFileById(fid, otp);
+      if (file?.vaultId) topSecretOtpCache.set(Number(file.vaultId), otp);
+    } else {
+      throw err;
+    }
+  }
   const vault = await api.getVaultById(file.vaultId);
 
   root.innerHTML = `
@@ -399,7 +446,7 @@ async function renderFileVersions(user) {
   root.querySelectorAll("[data-ver-dl]").forEach(b => b.addEventListener("click", async () => {
     try {
       const res = await fetchWithStepUp(file.vaultId, otp => api.downloadFile(file.fileId, otp, b.dataset.verDl));
-      showToast(`Downloaded ${res.fileName} v${b.dataset.verDl} (Demo).`, "success");
+      showToast(`Downloaded ${res.fileName} v${b.dataset.verDl}.`, "success");
     } catch (err) {
       showToast(err.message, "danger");
     }

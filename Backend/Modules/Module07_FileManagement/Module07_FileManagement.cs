@@ -38,6 +38,16 @@ public class VaultFile
 
 public record UpdateFileMetadataRequest(string FileName);
 
+public record FileIntegrityResult(
+    bool IsIntact,
+    int FileId,
+    string FileName,
+    int? VersionNumber,
+    string ExpectedHashHex,
+    string ActualHashHex,
+    string Status,
+    string Message);
+
 // ==================== 3. INTERFACES ====================
 
 public interface IFileRepository
@@ -60,6 +70,7 @@ public interface IFileService
     VaultFile RenameFile(User user, int fileId, string newFileName, ITopSecretSession? activeSession = null);
     (Stream ContentStream, VaultFile Metadata) DownloadFile(User user, int fileId, int? versionNumber = null, ITopSecretSession? activeSession = null);
     (Stream ContentStream, VaultFile Metadata) DownloadFile(User user, int fileId);
+    FileIntegrityResult VerifyFileIntegrity(User user, int fileId, int? versionNumber = null, ITopSecretSession? activeSession = null);
     void DeleteFile(User user, int fileId, ITopSecretSession? activeSession = null);
 }
 
@@ -222,6 +233,7 @@ public class FileService : IFileService
     private readonly IAuditLogger _auditLogger;
     private readonly IThreatEngine _threatEngine;
     private readonly string _storageRoot;
+    private readonly DatabaseConnection? _db;
 
     private const long MaxFileSizeBytes = 25 * 1024 * 1024; // 25 MB
 
@@ -235,12 +247,14 @@ public class FileService : IFileService
         IAccessGuard accessGuard,
         IAuditLogger auditLogger,
         IThreatEngine threatEngine,
-        string? storageRoot = null)
+        string? storageRoot = null,
+        DatabaseConnection? db = null)
     {
         _fileRepository = fileRepository ?? throw new ArgumentNullException(nameof(fileRepository));
         _accessGuard = accessGuard ?? throw new ArgumentNullException(nameof(accessGuard));
         _auditLogger = auditLogger ?? throw new ArgumentNullException(nameof(auditLogger));
         _threatEngine = threatEngine ?? throw new ArgumentNullException(nameof(threatEngine));
+        _db = db;
 
         _storageRoot = !string.IsNullOrWhiteSpace(storageRoot)
             ? Path.GetFullPath(storageRoot)
@@ -300,13 +314,7 @@ public class FileService : IFileService
             throw new FileValidationException($"New version extension '{extension}' must match '{existing.Extension}'.", safeName);
 
         var versions = _fileRepository.GetVersions(fileId);
-        int maxVersion = 0;
-        foreach (FileVersion ver in versions)
-        {
-            if (ver.VersionNumber > maxVersion)
-                maxVersion = ver.VersionNumber;
-        }
-        int nextVersion = maxVersion + 1;
+        int nextVersion = GetNextVersionNumber(versions);
 
         var (storedFileName, relativeStoredPath, fullStoredPath, writtenBytes, fileHash) =
             WriteAndVerifyBlob(existing.VaultId, extension, safeName, contentStream);
@@ -377,15 +385,9 @@ public class FileService : IFileService
         byte[] expectedHash = file.FileHash;
         if (versionNumber.HasValue)
         {
-            FileVersion? matchedVersion = null;
-            foreach (FileVersion ver in _fileRepository.GetVersions(fileId))
-            {
-                if (ver.VersionNumber == versionNumber.Value)
-                {
-                    matchedVersion = ver;
-                    break;
-                }
-            }
+            FileVersion? matchedVersion = FindVersionByNumber(
+                _fileRepository.GetVersions(fileId),
+                versionNumber.Value);
 
             if (matchedVersion == null)
                 throw new FileNotFoundException($"Version {versionNumber.Value} not found.");
@@ -420,12 +422,89 @@ public class FileService : IFileService
         string label = versionNumber.HasValue ? $"{file.FileName} (v{versionNumber})" : file.FileName;
         _auditLogger.Log(user.UserId, "FILE_DOWNLOAD", label, AuditResult.Allowed);
 
+        // Trigger EXCESS_DOWNLOAD if user downloaded more than 5 files in the last 2 minutes
+        if (_db != null && HasExcessDownloads(user.UserId))
+        {
+            _threatEngine.RecordEvent(user.UserId, "EXCESS_DOWNLOAD", "More than 5 file downloads within 2 minutes");
+        }
+
         var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
         return (stream, file);
     }
 
     public (Stream ContentStream, VaultFile Metadata) DownloadFile(User user, int fileId) =>
         DownloadFile(user, fileId, null, null);
+
+    /// <summary>
+    /// Recomputes SHA-256 over the stored physical file on disk and compares it against
+    /// the database FileHash without streaming the document back to the browser.
+    /// </summary>
+    public FileIntegrityResult VerifyFileIntegrity(
+        User user,
+        int fileId,
+        int? versionNumber = null,
+        ITopSecretSession? activeSession = null)
+    {
+        if (user == null) throw new ArgumentNullException(nameof(user));
+
+        var file = _fileRepository.GetById(fileId);
+        if (file == null || file.Status != FileStatus.Active)
+            throw new FileNotFoundException("Requested file record not found or is inactive.");
+
+        bool topSecretOk = activeSession != null && activeSession.HasValidTopSecretStepUp(file.VaultId);
+        var ctx = new VaultAccessContext { VaultId = file.VaultId, RequestedAction = "VIEW", IsOtpVerifiedForTopSecret = topSecretOk };
+        if (!_accessGuard.Check(user, PermissionCodes.FileView, $"FileId:{fileId}", ctx))
+            throw new AccessDeniedException("View permission denied for this file.", PermissionCodes.FileView, $"FileId:{fileId}");
+
+        string targetRelativePath = file.StoredPath;
+        byte[] expectedHash = file.FileHash;
+        if (versionNumber.HasValue)
+        {
+            FileVersion? matchedVersion = FindVersionByNumber(
+                _fileRepository.GetVersions(fileId),
+                versionNumber.Value);
+
+            if (matchedVersion == null)
+                throw new FileNotFoundException($"Version {versionNumber.Value} not found.");
+
+            targetRelativePath = matchedVersion.StoredPath;
+            expectedHash = matchedVersion.FileHash;
+        }
+
+        string expectedHex = CryptoHelper.ToHexString(expectedHash);
+        string fullPath = Path.GetFullPath(Path.Combine(_storageRoot, targetRelativePath));
+        if (!fullPath.StartsWith(_storageRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            _threatEngine.RecordEvent(user.UserId, "ACCESS_DENIED", "Path traversal attack detected during integrity check");
+            _auditLogger.Log(user.UserId, "SECURITY_ALERT_PATH_TRAVERSAL", targetRelativePath, AuditResult.Denied);
+            return new FileIntegrityResult(false, fileId, file.FileName, versionNumber, expectedHex, string.Empty, "SecurityViolation", "Security violation: Path traversal detected.");
+        }
+
+        if (!File.Exists(fullPath))
+        {
+            _auditLogger.Log(user.UserId, "FILE_INTEGRITY_MISSING", file.FileName, AuditResult.Denied);
+            return new FileIntegrityResult(false, fileId, file.FileName, versionNumber, expectedHex, string.Empty, "MissingOnDisk", "Physical file is missing from vault storage.");
+        }
+
+        byte[] actualHash;
+        using (var verifyStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            actualHash = CryptoHelper.ComputeSha256(verifyStream);
+        }
+
+        string actualHex = CryptoHelper.ToHexString(actualHash);
+        bool matches = CryptoHelper.ConstantTimeEquals(actualHash, expectedHash);
+        string label = versionNumber.HasValue ? $"{file.FileName} (v{versionNumber})" : file.FileName;
+
+        if (!matches)
+        {
+            _auditLogger.Log(user.UserId, "FILE_INTEGRITY_TAMPERED", label, AuditResult.Denied);
+            return new FileIntegrityResult(false, fileId, file.FileName, versionNumber, expectedHex, actualHex, "Tampered", "SHA-256 mismatch: Stored document differs from its recorded digest.");
+        }
+
+        _auditLogger.Log(user.UserId, "FILE_INTEGRITY_VERIFIED", label, AuditResult.Allowed);
+        return new FileIntegrityResult(true, fileId, file.FileName, versionNumber, expectedHex, actualHex, "Verified", "SHA-256 Verified: Physical file bytes match the recorded digest.");
+    }
 
     public void DeleteFile(User user, int fileId, ITopSecretSession? activeSession = null)
     {
@@ -537,6 +616,53 @@ public class FileService : IFileService
         }
     }
 
+    private static int GetNextVersionNumber(IReadOnlyList<FileVersion> versions)
+    {
+        int maxVersion = 0;
+        foreach (FileVersion ver in versions)
+        {
+            if (ver.VersionNumber > maxVersion)
+                maxVersion = ver.VersionNumber;
+        }
+        return maxVersion + 1;
+    }
+
+    private static FileVersion? FindVersionByNumber(IReadOnlyList<FileVersion> versions, int versionNumber)
+    {
+        foreach (FileVersion ver in versions)
+        {
+            if (ver.VersionNumber == versionNumber)
+                return ver;
+        }
+        return null;
+    }
+
+    private bool HasExcessDownloads(int userId, int threshold = 5, int windowMinutes = 2)
+    {
+        if (_db == null)
+            return false;
+
+        try
+        {
+            using var conn = _db.CreateAndOpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                SELECT COUNT(*)
+                FROM dbo.AuditLog
+                WHERE UserId = @UserId
+                  AND Action = 'FILE_DOWNLOAD'
+                  AND Timestamp >= DATEADD(MINUTE, -@WindowMinutes, SYSUTCDATETIME());";
+            cmd.Parameters.AddWithValue("@UserId", userId);
+            cmd.Parameters.AddWithValue("@WindowMinutes", windowMinutes);
+            int recentCount = Convert.ToInt32(cmd.ExecuteScalar() ?? 0);
+            return recentCount > threshold;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static void TryDeleteFile(string path)
     {
         if (File.Exists(path))
@@ -595,6 +721,7 @@ public class FilesController : ControllerBase
     private readonly IAccessGuard _accessGuard;
     private readonly IOtpService _otpService;
     private readonly ITopSecretSessionManager _sessionManager;
+    private readonly IUserRepository? _userRepository;
 
     public FilesController(
         IVaultService vaultService,
@@ -603,7 +730,8 @@ public class FilesController : ControllerBase
         IVaultRepository vaultRepository,
         IAccessGuard accessGuard,
         IOtpService otpService,
-        ITopSecretSessionManager sessionManager)
+        ITopSecretSessionManager sessionManager,
+        IUserRepository? userRepository = null)
     {
         _vaultService = vaultService;
         _fileService = fileService;
@@ -612,6 +740,7 @@ public class FilesController : ControllerBase
         _accessGuard = accessGuard;
         _otpService = otpService;
         _sessionManager = sessionManager;
+        _userRepository = userRepository;
     }
 
     [HttpGet("vaults/{vaultId:int}/files")]
@@ -685,7 +814,26 @@ public class FilesController : ControllerBase
             });
         }
 
-        return Ok(new { file = MapFileDto(file), versions });
+        var vault = _vaultRepository.GetById(file.VaultId);
+        var uploader = _userRepository?.GetById(file.UploadedBy);
+
+        return Ok(new
+        {
+            file.FileId,
+            file.VaultId,
+            vaultName = vault?.Name ?? $"Vault #{file.VaultId}",
+            vaultClassification = vault?.Classification.ToString() ?? "Normal",
+            file.FileName,
+            file.Extension,
+            file.ContentType,
+            file.SizeBytes,
+            file.UploadedBy,
+            uploadedByName = uploader?.FullName ?? $"User #{file.UploadedBy}",
+            file.UploadedAt,
+            fileHashHex = CryptoHelper.ToHexString(file.FileHash),
+            status = file.Status.ToString(),
+            versions
+        });
     }
 
     [HttpPut("files/{fileId:int}")]
@@ -752,6 +900,23 @@ public class FilesController : ControllerBase
         return File(stream, meta.ContentType ?? "application/octet-stream", meta.FileName);
     }
 
+    [HttpGet("files/{fileId:int}/verify")]
+    public IActionResult VerifyFile(int fileId, [FromQuery] int? version = null)
+    {
+        var user = CurrentUser();
+        var session = CurrentSession();
+        if (user == null || session == null)
+            return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+
+        var existing = _fileRepository.GetById(fileId);
+        if (existing == null || existing.Status != FileStatus.Active)
+            return NotFound(new ApiErrorResponse(404, "NOT_FOUND", "File not found."));
+
+        EnsureTopSecretStepUpIfHeaderProvided(user, session, existing.VaultId);
+        var result = _fileService.VerifyFileIntegrity(user, fileId, version, session);
+        return Ok(result);
+    }
+
     [HttpDelete("files/{fileId:int}")]
     public IActionResult DeleteFile(int fileId)
     {
@@ -790,17 +955,27 @@ public class FilesController : ControllerBase
     private User? CurrentUser() => HttpContext.Items[SecurityDefaults.CurrentUserItemKey] as User;
     private ITopSecretSession? CurrentSession() => HttpContext.Items[SecurityDefaults.CurrentSessionItemKey] as ITopSecretSession;
 
-    private static object MapFileDto(VaultFile f) => new
+    private object MapFileDto(VaultFile f)
     {
-        f.FileId,
-        f.VaultId,
-        f.FileName,
-        f.Extension,
-        f.ContentType,
-        f.SizeBytes,
-        f.UploadedBy,
-        f.UploadedAt,
-        fileHashHex = CryptoHelper.ToHexString(f.FileHash),
-        status = f.Status.ToString()
-    };
+        var vault = _vaultRepository.GetById(f.VaultId);
+        var uploader = _userRepository?.GetById(f.UploadedBy);
+        int versionCount = _fileRepository.GetVersions(f.FileId).Count;
+        return new
+        {
+            f.FileId,
+            f.VaultId,
+            vaultName = vault?.Name ?? $"Vault #{f.VaultId}",
+            vaultClassification = vault?.Classification.ToString() ?? "Normal",
+            f.FileName,
+            f.Extension,
+            f.ContentType,
+            f.SizeBytes,
+            versionCount = Math.Max(1, versionCount),
+            f.UploadedBy,
+            uploadedByName = uploader?.FullName ?? $"User #{f.UploadedBy}",
+            uploadedAt = DateTime.SpecifyKind(f.UploadedAt, DateTimeKind.Utc),
+            fileHashHex = CryptoHelper.ToHexString(f.FileHash),
+            status = f.Status.ToString()
+        };
+    }
 }

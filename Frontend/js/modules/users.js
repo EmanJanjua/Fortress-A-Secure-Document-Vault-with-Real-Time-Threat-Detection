@@ -58,7 +58,9 @@ async function renderUserList(actor) {
   function draw() {
     const filtered = users.filter(u => {
       const q = search.toLowerCase();
-      const matchQ = !q || u.fullName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+      const name = (u.fullName || "").toLowerCase();
+      const email = (u.email || "").toLowerCase();
+      const matchQ = !q || name.includes(q) || email.includes(q);
       const matchR = !roleFilter || String(u.roleId) === roleFilter;
       const matchS = !statusFilter || u.status === statusFilter;
       return matchQ && matchR && matchS;
@@ -70,20 +72,20 @@ async function renderUserList(actor) {
           <input id="u-search" class="form-control" style="width:230px;" placeholder="Search name or email..." value="${esc(search)}" />
           <select id="u-role-filter" class="form-select" style="width:165px;">
             <option value="">All Roles</option>
-            <option value="1" ${roleFilter==="1"?"selected":""}>Super User</option>
-            <option value="2" ${roleFilter==="2"?"selected":""}>Security Admin</option>
-            <option value="3" ${roleFilter==="3"?"selected":""}>Vault Manager</option>
-            <option value="4" ${roleFilter==="4"?"selected":""}>Member</option>
-            <option value="5" ${roleFilter==="5"?"selected":""}>Guest</option>
-            <option value="6" ${roleFilter==="6"?"selected":""}>Auditor</option>
+            <option value="1" ${roleFilter === "1" ? "selected" : ""}>Super User</option>
+            <option value="2" ${roleFilter === "2" ? "selected" : ""}>Security Admin</option>
+            <option value="3" ${roleFilter === "3" ? "selected" : ""}>Vault Manager</option>
+            <option value="4" ${roleFilter === "4" ? "selected" : ""}>Member</option>
+            <option value="5" ${roleFilter === "5" ? "selected" : ""}>Guest</option>
+            <option value="6" ${roleFilter === "6" ? "selected" : ""}>Auditor</option>
           </select>
           <select id="u-status-filter" class="form-select" style="width:175px;">
             <option value="">All Statuses</option>
-            <option value="Active" ${statusFilter==="Active"?"selected":""}>Active</option>
-            <option value="Locked" ${statusFilter==="Locked"?"selected":""}>Locked</option>
-            <option value="PendingVerification" ${statusFilter==="PendingVerification"?"selected":""}>PendingVerification</option>
-            <option value="Expired" ${statusFilter==="Expired"?"selected":""}>Expired</option>
-            <option value="Disabled" ${statusFilter==="Disabled"?"selected":""}>Disabled</option>
+            <option value="Active" ${statusFilter === "Active" ? "selected" : ""}>Active</option>
+            <option value="Locked" ${statusFilter === "Locked" ? "selected" : ""}>Locked</option>
+            <option value="PendingVerification" ${statusFilter === "PendingVerification" ? "selected" : ""}>PendingVerification</option>
+            <option value="Expired" ${statusFilter === "Expired" ? "selected" : ""}>Expired</option>
+            <option value="Disabled" ${statusFilter === "Disabled" ? "selected" : ""}>Disabled</option>
           </select>
         </div>
         ${canCreate ? `<button type="button" class="btn btn-primary" id="btn-create-user">+ Create User</button>` : ""}
@@ -103,8 +105,8 @@ async function renderUserList(actor) {
           </thead>
           <tbody>
             ${filtered.length === 0 ? `<tr><td colspan="6" style="text-align:center; padding:26px;">No matching users found.</td></tr>` : filtered.map(u => {
-              const tm = getThreatLevelMeta(u.threatScore);
-              return `
+      const tm = getThreatLevelMeta(u.threatScore);
+      return `
                 <tr>
                   <td>
                     <strong>${esc(u.fullName)}</strong>
@@ -125,7 +127,7 @@ async function renderUserList(actor) {
                   </td>
                 </tr>
               `;
-            }).join("")}
+    }).join("")}
           </tbody>
         </table>
       </div>
@@ -157,9 +159,9 @@ async function renderUserList(actor) {
 function openUserFormModal(existingUser, onSaved) {
   const isEdit = Boolean(existingUser);
   openModal({
-    title: isEdit ? `Edit User: ${existingUser.fullName}` : "Create New User (Super User)",
+    title: isEdit ? `Edit User: ${existingUser.fullName}` : "Create New User",
     bodyHtml: `
-      ${existingUser?.isSystemAccount ? `<div class="alert alert-warn"><span><strong>TR_ProtectSuperUser:</strong> System account role and active status are locked by database trigger.</span></div>` : ""}
+      ${existingUser?.isSystemAccount ? `<div class="alert alert-warn"><span>System administrator role and active status cannot be modified.</span></div>` : ""}
       <div class="form-group">
         <label class="form-label" for="m-user-name">Full Name</label>
         <input id="m-user-name" class="form-control" value="${esc(existingUser?.fullName || "")}" required />
@@ -167,33 +169,33 @@ function openUserFormModal(existingUser, onSaved) {
       ${!isEdit ? `
         <div class="form-group">
           <label class="form-label" for="m-user-email">Email Address</label>
-          <input id="m-user-email" type="email" class="form-control" placeholder="user@fortress.local" required />
+          <input id="m-user-email" type="email" class="form-control" placeholder="name@company.com" required />
         </div>
         <div class="form-group">
           <label class="form-label" for="m-user-pw">Initial Password (&ge; 8 chars)</label>
-          <input id="m-user-pw" type="password" class="form-control" value="Fortress@2026!" required />
+          <input id="m-user-pw" type="password" class="form-control" placeholder="Minimum 8 characters" value="" required />
         </div>
       ` : ""}
       <div class="form-group">
         <label class="form-label" for="m-user-role">Role</label>
         <select id="m-user-role" class="form-select" ${existingUser?.isSystemAccount ? "disabled" : ""}>
-          <option value="1" ${existingUser?.roleId===1?"selected":""}>Super User</option>
-          <option value="2" ${existingUser?.roleId===2?"selected":""}>Security Admin</option>
-          <option value="3" ${existingUser?.roleId===3?"selected":""}>Vault Manager</option>
-          <option value="4" ${!existingUser || existingUser?.roleId===4?"selected":""}>Member</option>
-          <option value="5" ${existingUser?.roleId===5?"selected":""}>Guest</option>
-          <option value="6" ${existingUser?.roleId===6?"selected":""}>Auditor</option>
+          <option value="1" ${existingUser?.roleId === 1 ? "selected" : ""}>Super User</option>
+          <option value="2" ${existingUser?.roleId === 2 ? "selected" : ""}>Security Admin</option>
+          <option value="3" ${existingUser?.roleId === 3 ? "selected" : ""}>Vault Manager</option>
+          <option value="4" ${!existingUser || existingUser?.roleId === 4 ? "selected" : ""}>Member</option>
+          <option value="5" ${existingUser?.roleId === 5 ? "selected" : ""}>Guest</option>
+          <option value="6" ${existingUser?.roleId === 6 ? "selected" : ""}>Auditor</option>
         </select>
       </div>
       ${isEdit ? `
         <div class="form-group">
           <label class="form-label" for="m-user-status">Account Status</label>
           <select id="m-user-status" class="form-select" ${existingUser?.isSystemAccount ? "disabled" : ""}>
-            <option value="Active" ${existingUser.status==="Active"?"selected":""}>Active</option>
-            <option value="Locked" ${existingUser.status==="Locked"?"selected":""}>Locked</option>
-            <option value="Frozen" ${existingUser.status==="Frozen"?"selected":""}>Frozen</option>
-            <option value="Disabled" ${existingUser.status==="Disabled"?"selected":""}>Disabled</option>
-            <option value="PendingVerification" ${existingUser.status==="PendingVerification"?"selected":""}>PendingVerification</option>
+            <option value="Active" ${existingUser.status === "Active" ? "selected" : ""}>Active</option>
+            <option value="Locked" ${existingUser.status === "Locked" ? "selected" : ""}>Locked</option>
+            <option value="Frozen" ${existingUser.status === "Frozen" ? "selected" : ""}>Frozen</option>
+            <option value="Disabled" ${existingUser.status === "Disabled" ? "selected" : ""}>Disabled</option>
+            <option value="PendingVerification" ${existingUser.status === "PendingVerification" ? "selected" : ""}>PendingVerification</option>
           </select>
         </div>
       ` : ""}
@@ -338,7 +340,7 @@ async function renderUserDetails(actor) {
         <div class="threat-meter-bar">
           <div class="threat-meter-fill" style="width:${u.threatScore}%; background:${tm.color};"></div>
         </div>
-        <p class="form-hint" style="margin-bottom:12px;">Early Warning: 12 pts (Proposed) &bull; Suspicious: 40 pts &bull; Auto-Lock: 70 pts</p>
+        <p class="form-hint" style="margin-bottom:12px;">Early Warning: 12 pts &bull; Suspicious: 40 pts &bull; Auto-Lock: 70 pts</p>
         <div class="form-label" style="margin-bottom:6px;">Role Permissions (${u.permissions.length})</div>
         <div style="display:flex; flex-wrap:wrap; gap:5px;">
           ${u.permissions.map(p => `<span class="badge badge-neutral mono">${esc(p)}</span>`).join("")}
@@ -402,9 +404,9 @@ async function renderRoleMatrix() {
               <td class="mono"><strong>${esc(p.code)}</strong></td>
               <td class="text-muted">${esc(p.description)}</td>
               ${roles.map(r => {
-                const has = (rolePermissions[r.roleId] || []).includes(p.code);
-                return `<td style="text-align:center;">${has ? `<span class="badge badge-success">Yes</span>` : `<span class="text-muted">—</span>`}</td>`;
-              }).join("")}
+    const has = (rolePermissions[r.roleId] || []).includes(p.code);
+    return `<td style="text-align:center;">${has ? `<span class="badge badge-success">Yes</span>` : `<span class="text-muted">—</span>`}</td>`;
+  }).join("")}
             </tr>
           `).join("")}
         </tbody>
