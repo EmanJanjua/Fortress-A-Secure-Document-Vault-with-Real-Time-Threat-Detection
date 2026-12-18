@@ -117,9 +117,40 @@ public class SessionAuthMiddleware
                     var user = userRepo.GetById(session.UserId);
                     if (user != null && user.Status == AccountStatus.Active && !user.IsExpired())
                     {
+                        if (user.MustChangePassword && user.TempPasswordExpiresAt.HasValue && user.TempPasswordExpiresAt.Value <= DateTime.UtcNow)
+                        {
+                            sessionRepo.RevokeSession(session.SessionId);
+                            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                            context.Response.ContentType = "application/json";
+                            var expPayload = new ApiErrorResponse(
+                                StatusCodes.Status401Unauthorized,
+                                "TEMP_PASSWORD_EXPIRED",
+                                "Your temporary password has expired and this session has been revoked.");
+                            await context.Response.WriteAsync(JsonSerializer.Serialize(expPayload,
+                                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
+                            return;
+                        }
+
                         context.Items[HttpContextAuthExtensions.UserItemKey] = user;
                         context.Items[HttpContextAuthExtensions.SessionItemKey] = session;
                         sessionRepo.TouchLastActivity(session.SessionId);
+
+                        string reqPath = context.Request.Path.Value ?? string.Empty;
+                        if (user.MustChangePassword
+                            && reqPath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)
+                            && !reqPath.StartsWith("/api/auth/", StringComparison.OrdinalIgnoreCase)
+                            && !reqPath.StartsWith("/api/health", StringComparison.OrdinalIgnoreCase))
+                        {
+                            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                            context.Response.ContentType = "application/json";
+                            var payload = new ApiErrorResponse(
+                                StatusCodes.Status403Forbidden,
+                                "MUST_CHANGE_PASSWORD",
+                                "Temporary password must be changed before accessing system resources.");
+                            await context.Response.WriteAsync(JsonSerializer.Serialize(payload,
+                                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
+                            return;
+                        }
                     }
                 }
             }

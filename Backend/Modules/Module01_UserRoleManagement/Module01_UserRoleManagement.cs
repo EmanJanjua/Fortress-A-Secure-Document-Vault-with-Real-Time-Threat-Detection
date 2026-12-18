@@ -1,4 +1,6 @@
 using System.Data;
+using Fortress.Modules.Module04_PasswordReset;
+using Fortress.Modules.Module10_GuestManagement;
 using Fortress.Shared.Api;
 using Fortress.Shared.Constants;
 using Fortress.Shared.Contracts;
@@ -10,6 +12,7 @@ using Fortress.Shared.Utilities;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Configuration;
 
 namespace Fortress.Modules.Module01_UserRoleManagement;
 
@@ -35,6 +38,14 @@ public abstract class User : IUserPrincipal
     public string? LockoutReason { get; set; }
     public DateTime? LockedAt { get; set; }
     public bool IsSystemAccount { get; set; }
+    public string? SystemId { get; set; }
+    public bool MustChangePassword { get; set; }
+    public int? ApprovedBy { get; set; }
+    public DateTime? ApprovedAt { get; set; }
+    public string? RejectedReason { get; set; }
+    public byte[]? SetupTokenHash { get; set; }
+    public DateTime? SetupTokenExpiresAt { get; set; }
+    public DateTime? TempPasswordExpiresAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? UpdatedAt { get; set; }
     public DateTime? LastLoginAt { get; set; }
@@ -278,7 +289,15 @@ public static class UserFactory
         byte failedLoginAttempts = 0,
         DateTime? lockoutExpiresAt = null,
         string? lockoutReason = null,
-        DateTime? lockedAt = null)
+        DateTime? lockedAt = null,
+        string? systemId = null,
+        bool mustChangePassword = false,
+        int? approvedBy = null,
+        DateTime? approvedAt = null,
+        string? rejectedReason = null,
+        byte[]? setupTokenHash = null,
+        DateTime? setupTokenExpiresAt = null,
+        DateTime? tempPasswordExpiresAt = null)
     {
         User user = (UserRole)roleId switch
         {
@@ -305,6 +324,14 @@ public static class UserFactory
         user.LockoutReason = lockoutReason;
         user.LockedAt = lockedAt;
         user.IsSystemAccount = isSystemAccount;
+        user.SystemId = systemId;
+        user.MustChangePassword = mustChangePassword;
+        user.ApprovedBy = approvedBy;
+        user.ApprovedAt = approvedAt;
+        user.RejectedReason = rejectedReason;
+        user.SetupTokenHash = setupTokenHash;
+        user.SetupTokenExpiresAt = setupTokenExpiresAt;
+        user.TempPasswordExpiresAt = tempPasswordExpiresAt;
         user.ExpiryDate = expiryDate;
         user.CreatedAt = createdAt;
         user.UpdatedAt = updatedAt;
@@ -325,6 +352,28 @@ public record LockUserRequest(string? Reason);
 
 public record UnlockUserRequest(bool ResetThreatScore = true);
 
+public record ApproveRegistrationRequest(int RoleId, string? StepUpOtp = null);
+
+public record RejectRegistrationRequest(string? Reason = null);
+
+public record ReplaceSuperUserRequest(
+    int? ExistingUserId,
+    string? NewFullName,
+    string? NewEmail,
+    string NewSystemId,
+    string NewPassword,
+    bool DisablePreviousAccount = true,
+    bool MustChangePassword = false);
+
+public record ReplaceSuperUserResponse(
+    int PreviousSuperUserId,
+    string PreviousStatus,
+    int NewSuperUserId,
+    string NewSystemId,
+    string NewFullName,
+    string NewEmail,
+    bool SessionsRevoked);
+
 public record UserResponse(
     int UserId,
     string FullName,
@@ -338,7 +387,12 @@ public record UserResponse(
     DateTime? LockoutExpiresAt,
     bool IsSystemAccount,
     DateTime CreatedAt,
-    DateTime? LastLoginAt);
+    DateTime? LastLoginAt,
+    string? SystemId = null,
+    bool MustChangePassword = false,
+    int? ApprovedBy = null,
+    DateTime? ApprovedAt = null,
+    string? RejectedReason = null);
 
 public record RoleMatrixResponse(
     IReadOnlyList<Role> Roles,
@@ -362,6 +416,136 @@ public interface IUserRepository
     void RecordLoginAttempt(int? userId, string email, bool success, string? deviceName, string? ipAddress);
     IReadOnlyList<User> GetAll();
     IReadOnlyList<string> GetUserPermissions(int userId);
+
+    User? GetBySystemId(string systemId) =>
+        GetAll().FirstOrDefault(u => !string.IsNullOrWhiteSpace(u.SystemId)
+            && string.Equals(u.SystemId.Trim(), systemId.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    User? GetSystemSuperUser() =>
+        GetAll().FirstOrDefault(u => u.IsSystemAccount);
+
+    void UpdateMustChangePassword(int userId, bool mustChangePassword)
+    {
+        var user = GetById(userId);
+        if (user != null)
+        {
+            user.MustChangePassword = mustChangePassword;
+            Update(user);
+        }
+    }
+
+    void ApproveUser(int userId, int roleId, int approvedBy)
+    {
+        var user = GetById(userId);
+        if (user == null) return;
+        user.RoleId = roleId;
+        user.Status = AccountStatus.ApprovedPendingPassword;
+        user.ApprovedBy = approvedBy;
+        user.ApprovedAt = DateTime.UtcNow;
+        user.RejectedReason = null;
+        Update(user);
+    }
+
+    void SetSetupToken(int userId, byte[] tokenHash, DateTime expiresAtUtc)
+    {
+        var user = GetById(userId);
+        if (user == null) return;
+        user.SetupTokenHash = tokenHash;
+        user.SetupTokenExpiresAt = expiresAtUtc;
+        Update(user);
+    }
+
+    User? TryConsumeSetupTokenAndActivate(string emailNormalized, byte[] tokenHash, byte[] passwordHash, byte[] salt, DateTime utcNow)
+    {
+        var user = GetByEmail(emailNormalized);
+        if (user == null
+            || user.Status != AccountStatus.ApprovedPendingPassword
+            || user.SetupTokenHash == null
+            || !user.SetupTokenExpiresAt.HasValue
+            || user.SetupTokenExpiresAt.Value <= utcNow
+            || !CryptoHelper.ConstantTimeEquals(user.SetupTokenHash, tokenHash))
+        {
+            return null;
+        }
+
+        user.PasswordHash = passwordHash;
+        user.Salt = salt;
+        user.Status = AccountStatus.Active;
+        user.SetupTokenHash = null;
+        user.SetupTokenExpiresAt = null;
+        user.MustChangePassword = false;
+        user.TempPasswordExpiresAt = null;
+        user.UpdatedAt = utcNow;
+        Update(user);
+        return user;
+    }
+
+    void UpdateTemporaryPasswordState(int userId, bool mustChangePassword, DateTime? expiresAtUtc)
+    {
+        UpdateMustChangePassword(userId, mustChangePassword);
+        var user = GetById(userId);
+        if (user != null) user.TempPasswordExpiresAt = expiresAtUtc;
+    }
+
+    void ReplaceSuperUserInMemory(
+        int outgoingUserId,
+        int? incomingExistingUserId,
+        string? incomingFullName,
+        string? incomingEmail,
+        string newSystemId,
+        byte[] newPasswordHash,
+        byte[] newSalt,
+        string outgoingStatus,
+        bool mustChangePassword,
+        out int newSuperUserId)
+    {
+        newSuperUserId = 0;
+        var outgoing = GetById(outgoingUserId);
+        if (outgoing == null) return;
+        outgoing.IsSystemAccount = false;
+        outgoing.SystemId = null;
+        outgoing.RoleId = (int)UserRole.Member;
+        outgoing.Status = outgoingStatus == "Active" ? AccountStatus.Active : AccountStatus.Disabled;
+        Update(outgoing);
+
+        if (incomingExistingUserId.HasValue)
+        {
+            var inc = GetById(incomingExistingUserId.Value)!;
+            inc.RoleId = (int)UserRole.SuperUser;
+            inc.IsSystemAccount = true;
+            inc.SystemId = newSystemId;
+            inc.PasswordHash = newPasswordHash;
+            inc.Salt = newSalt;
+            inc.MustChangePassword = mustChangePassword;
+            inc.TempPasswordExpiresAt = null;
+            inc.ExpiryDate = null;
+            inc.FailedLoginAttempts = 0;
+            inc.LockoutExpiresAt = null;
+            inc.Status = AccountStatus.Active;
+            inc.ApprovedBy = outgoingUserId;
+            inc.ApprovedAt = DateTime.UtcNow;
+            Update(inc);
+            newSuperUserId = inc.UserId;
+        }
+        else
+        {
+            string cleanEmail = incomingEmail!.Trim();
+            var created = UserFactory.CreateUser(
+                (int)UserRole.SuperUser, 0, incomingFullName!.Trim(), cleanEmail, cleanEmail.ToUpperInvariant(),
+                newPasswordHash, newSalt, AccountStatus.Active, 0, true, null, DateTime.UtcNow, null, null,
+                systemId: newSystemId, mustChangePassword: mustChangePassword, approvedBy: outgoingUserId, approvedAt: DateTime.UtcNow);
+            newSuperUserId = Insert(created);
+        }
+    }
+
+    void RejectUser(int userId, string? reason)
+    {
+        var user = GetById(userId);
+        if (user == null) return;
+        user.Status = AccountStatus.Rejected;
+        user.RejectedReason = reason;
+        Update(user);
+    }
 }
 
 public interface IRoleRepository
@@ -374,9 +558,15 @@ public interface IRoleRepository
 public interface IUserService
 {
     IReadOnlyList<UserResponse> GetAllUsers(User actor);
+    IReadOnlyList<UserResponse> GetPendingRegistrations(User actor);
     UserResponse GetUserById(User actor, int targetUserId);
     UserResponse CreateUser(User actor, CreateUserRequest request);
     UserResponse UpdateUser(User actor, int targetUserId, UpdateUserRequest request);
+    UserResponse ApproveRegistration(User actor, int targetUserId, int assignedRoleId, string? stepUpOtp = null);
+    UserResponse RejectRegistration(User actor, int targetUserId, string? reason);
+    UserResponse ActivateUser(User actor, int targetUserId);
+    UserResponse DeactivateUser(User actor, int targetUserId);
+    ReplaceSuperUserResponse ReplaceSuperUser(User actor, ReplaceSuperUserRequest request, byte[] callerSessionTokenHash, string? successionConnectionString = null);
     UserResponse UpdateMyProfile(User actor, UpdateProfileRequest request);
     void LockUser(User actor, int targetUserId, string? reason);
     void UnlockUser(User actor, int targetUserId, bool resetThreatScore);
@@ -405,18 +595,227 @@ public class UserRepository : BaseRepository, IUserRepository
         return ExecuteReaderSingle(sql, MapUser, parameters);
     }
 
+    public User? GetBySystemId(string systemId)
+    {
+        if (string.IsNullOrWhiteSpace(systemId)) return null;
+        const string sql = "SELECT * FROM dbo.Users WHERE UPPER(LTRIM(RTRIM(SystemId))) = @SystemId;";
+        var parameters = new[] { new SqlParameter("@SystemId", SqlDbType.NVarChar, 64) { Value = systemId.Trim().ToUpperInvariant() } };
+        return ExecuteReaderSingle(sql, MapUser, parameters);
+    }
+
+    public User? GetSystemSuperUser()
+    {
+        const string sql = "SELECT TOP 1 * FROM dbo.Users WHERE IsSystemAccount = 1 ORDER BY UserId ASC;";
+        return ExecuteReaderSingle(sql, MapUser);
+    }
+
+    public void UpdateMustChangePassword(int userId, bool mustChangePassword)
+    {
+        const string sql = @"
+            UPDATE dbo.Users
+            SET MustChangePassword = @MustChangePassword,
+                UpdatedAt = SYSUTCDATETIME()
+            WHERE UserId = @UserId;";
+        var parameters = new[]
+        {
+            new SqlParameter("@UserId", SqlDbType.Int) { Value = userId },
+            new SqlParameter("@MustChangePassword", SqlDbType.Bit) { Value = mustChangePassword }
+        };
+        ExecuteNonQuery(sql, parameters);
+    }
+
+    public void ApproveUser(int userId, int roleId, int approvedBy)
+    {
+        const string sql = @"
+            UPDATE dbo.Users
+            SET RoleId = @RoleId,
+                Status = 'ApprovedPendingPassword',
+                ApprovedBy = @ApprovedBy,
+                ApprovedAt = SYSUTCDATETIME(),
+                RejectedReason = NULL,
+                UpdatedAt = SYSUTCDATETIME()
+            WHERE UserId = @UserId AND IsSystemAccount = 0;";
+        var parameters = new[]
+        {
+            new SqlParameter("@UserId", SqlDbType.Int) { Value = userId },
+            new SqlParameter("@RoleId", SqlDbType.Int) { Value = roleId },
+            new SqlParameter("@ApprovedBy", SqlDbType.Int) { Value = approvedBy }
+        };
+        ExecuteNonQuery(sql, parameters);
+    }
+
+    public void SetSetupToken(int userId, byte[] tokenHash, DateTime expiresAtUtc)
+    {
+        const string sql = @"
+            UPDATE dbo.Users
+            SET SetupTokenHash = @TokenHash,
+                SetupTokenExpiresAt = @ExpiresAt,
+                UpdatedAt = SYSUTCDATETIME()
+            WHERE UserId = @UserId;";
+        var parameters = new[]
+        {
+            new SqlParameter("@UserId", SqlDbType.Int) { Value = userId },
+            new SqlParameter("@TokenHash", SqlDbType.VarBinary, 32) { Value = tokenHash },
+            new SqlParameter("@ExpiresAt", SqlDbType.DateTime2) { Value = expiresAtUtc }
+        };
+        ExecuteNonQuery(sql, parameters);
+    }
+
+    public User? TryConsumeSetupTokenAndActivate(string emailNormalized, byte[] tokenHash, byte[] passwordHash, byte[] salt, DateTime utcNow)
+    {
+        const string sql = @"
+            UPDATE dbo.Users
+            SET PasswordHash = @PasswordHash,
+                Salt = @Salt,
+                Status = 'Active',
+                SetupTokenHash = NULL,
+                SetupTokenExpiresAt = NULL,
+                MustChangePassword = 0,
+                TempPasswordExpiresAt = NULL,
+                UpdatedAt = @UtcNow
+            OUTPUT INSERTED.UserId
+            WHERE EmailNormalized = @EmailNormalized
+              AND Status = 'ApprovedPendingPassword'
+              AND SetupTokenHash = @TokenHash
+              AND SetupTokenExpiresAt IS NOT NULL
+              AND SetupTokenExpiresAt > @UtcNow;";
+
+        var parameters = new[]
+        {
+            new SqlParameter("@EmailNormalized", SqlDbType.NVarChar, 254) { Value = emailNormalized.Trim().ToUpperInvariant() },
+            new SqlParameter("@TokenHash", SqlDbType.VarBinary, 32) { Value = tokenHash },
+            new SqlParameter("@PasswordHash", SqlDbType.VarBinary, 64) { Value = passwordHash },
+            new SqlParameter("@Salt", SqlDbType.VarBinary, 32) { Value = salt },
+            new SqlParameter("@UtcNow", SqlDbType.DateTime2) { Value = utcNow }
+        };
+
+        int activatedId = ExecuteScalar<int>(sql, parameters);
+        return activatedId > 0 ? GetById(activatedId) : null;
+    }
+
+    public void UpdateTemporaryPasswordState(int userId, bool mustChangePassword, DateTime? expiresAtUtc)
+    {
+        const string sql = @"
+            UPDATE dbo.Users
+            SET MustChangePassword = @MustChangePassword,
+                TempPasswordExpiresAt = @ExpiresAt,
+                UpdatedAt = SYSUTCDATETIME()
+            WHERE UserId = @UserId;";
+        var parameters = new[]
+        {
+            new SqlParameter("@UserId", SqlDbType.Int) { Value = userId },
+            new SqlParameter("@MustChangePassword", SqlDbType.Bit) { Value = mustChangePassword },
+            new SqlParameter("@ExpiresAt", SqlDbType.DateTime2) { Value = (object?)expiresAtUtc ?? DBNull.Value }
+        };
+        ExecuteNonQuery(sql, parameters);
+    }
+
+    public int ReplaceSuperUserWithSqlAudit(
+        int outgoingUserId,
+        byte[] callerSessionTokenHash,
+        int? incomingExistingUserId,
+        string? incomingFullName,
+        string? incomingEmail,
+        string newSystemId,
+        byte[] newPasswordHash,
+        byte[] newSalt,
+        string outgoingStatus,
+        bool mustChangePassword,
+        ITransactionalAuditLogger? auditWriter,
+        string? successionConnectionString = null)
+    {
+        using var conn = !string.IsNullOrWhiteSpace(successionConnectionString)
+            ? new DatabaseConnection(successionConnectionString).CreateAndOpenConnection()
+            : Db.CreateAndOpenConnection();
+        using var tx = conn.BeginTransaction(IsolationLevel.Serializable);
+
+        try
+        {
+            int newUserId;
+            using (var cmd = new SqlCommand("dbo.sp_ReplaceSuperUser", conn, tx))
+            {
+                cmd.CommandType = CommandType.StoredProcedure;
+                cmd.CommandTimeout = 60;
+
+                cmd.Parameters.Add(new SqlParameter("@OutgoingUserId", SqlDbType.Int) { Value = outgoingUserId });
+                cmd.Parameters.Add(new SqlParameter("@CallerSessionTokenHash", SqlDbType.VarBinary, 32) { Value = callerSessionTokenHash });
+                cmd.Parameters.Add(new SqlParameter("@IncomingExistingUserId", SqlDbType.Int) { Value = (object?)incomingExistingUserId ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@IncomingFullName", SqlDbType.NVarChar, 100) { Value = (object?)incomingFullName ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@IncomingEmail", SqlDbType.NVarChar, 254) { Value = (object?)incomingEmail ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@NewSystemId", SqlDbType.NVarChar, 64) { Value = newSystemId });
+                cmd.Parameters.Add(new SqlParameter("@NewPasswordHash", SqlDbType.VarBinary, 64) { Value = newPasswordHash });
+                cmd.Parameters.Add(new SqlParameter("@NewSalt", SqlDbType.VarBinary, 32) { Value = newSalt });
+                cmd.Parameters.Add(new SqlParameter("@OutgoingStatus", SqlDbType.NVarChar, 25) { Value = outgoingStatus });
+                cmd.Parameters.Add(new SqlParameter("@MustChangePassword", SqlDbType.Bit) { Value = mustChangePassword });
+
+                var outParam = new SqlParameter("@NewSuperUserId", SqlDbType.Int) { Direction = ParameterDirection.Output };
+                cmd.Parameters.Add(outParam);
+
+                cmd.ExecuteNonQuery();
+                newUserId = Convert.ToInt32(outParam.Value);
+            }
+
+            if (auditWriter == null)
+                throw new InvalidOperationException("Transactional audit logger is required for Super User replacement.");
+
+            auditWriter.AppendEntriesOnTransaction(conn, tx, new[]
+            {
+                (
+                    (int?)outgoingUserId,
+                    "SUPERUSER_REPLACED",
+                    (string?)$"OutgoingUserId:{outgoingUserId}|NewUserId:{newUserId}|SystemId:{newSystemId}|OutgoingStatus:{outgoingStatus}",
+                    AuditResult.Allowed,
+                    (string?)"SystemSuccession",
+                    false
+                ),
+                (
+                    (int?)outgoingUserId,
+                    "SESSION_REVOKED_SUCCESSION",
+                    (string?)$"RevokedSessionsFor:UserId={outgoingUserId},UserId={newUserId}",
+                    AuditResult.Allowed,
+                    (string?)"SystemSuccession",
+                    false
+                )
+            });
+
+            tx.Commit();
+            return newUserId;
+        }
+        catch
+        {
+            try { tx.Rollback(); } catch { /* ignore rollback exceptions */ }
+            throw;
+        }
+    }
+
+    public void RejectUser(int userId, string? reason)
+    {
+        const string sql = @"
+            UPDATE dbo.Users
+            SET Status = 'Rejected',
+                RejectedReason = @Reason,
+                UpdatedAt = SYSUTCDATETIME()
+            WHERE UserId = @UserId AND IsSystemAccount = 0;";
+        var parameters = new[]
+        {
+            new SqlParameter("@UserId", SqlDbType.Int) { Value = userId },
+            new SqlParameter("@Reason", SqlDbType.NVarChar, 255) { Value = (object?)reason ?? DBNull.Value }
+        };
+        ExecuteNonQuery(sql, parameters);
+    }
+
     public int Insert(User user)
     {
         const string sql = @"
             INSERT INTO dbo.Users
             (
                 FullName, Email, EmailNormalized, PasswordHash, Salt, RoleId, Status,
-                ExpiryDate, ThreatScore, IsSystemAccount, CreatedAt
+                ExpiryDate, ThreatScore, IsSystemAccount, SystemId, MustChangePassword, TempPasswordExpiresAt, CreatedAt
             )
             VALUES
             (
                 @FullName, @Email, @EmailNormalized, @PasswordHash, @Salt, @RoleId, @Status,
-                @ExpiryDate, @ThreatScore, @IsSystemAccount, SYSUTCDATETIME()
+                @ExpiryDate, @ThreatScore, @IsSystemAccount, @SystemId, @MustChangePassword, @TempPasswordExpiresAt, SYSUTCDATETIME()
             );
             SELECT CAST(SCOPE_IDENTITY() AS INT);";
 
@@ -431,7 +830,10 @@ public class UserRepository : BaseRepository, IUserRepository
             new SqlParameter("@Status", SqlDbType.NVarChar, 25) { Value = user.Status.ToString() },
             new SqlParameter("@ExpiryDate", SqlDbType.DateTime2) { Value = (object?)user.ExpiryDate ?? DBNull.Value },
             new SqlParameter("@ThreatScore", SqlDbType.Int) { Value = user.ThreatScore },
-            new SqlParameter("@IsSystemAccount", SqlDbType.Bit) { Value = user.IsSystemAccount }
+            new SqlParameter("@IsSystemAccount", SqlDbType.Bit) { Value = user.IsSystemAccount },
+            new SqlParameter("@SystemId", SqlDbType.NVarChar, 64) { Value = string.IsNullOrWhiteSpace(user.SystemId) ? DBNull.Value : user.SystemId.Trim() },
+            new SqlParameter("@MustChangePassword", SqlDbType.Bit) { Value = user.MustChangePassword },
+            new SqlParameter("@TempPasswordExpiresAt", SqlDbType.DateTime2) { Value = (object?)user.TempPasswordExpiresAt ?? DBNull.Value }
         };
 
         user.UserId = ExecuteScalar<int>(sql, parameters);
@@ -600,11 +1002,29 @@ public class UserRepository : BaseRepository, IUserRepository
             ? rdr.GetString(rdr.GetOrdinal("LockoutReason")) : null;
         DateTime? lockedAt = rdr.HasColumn("LockedAt") && !rdr.IsDBNull(rdr.GetOrdinal("LockedAt"))
             ? DateTime.SpecifyKind(rdr.GetDateTime(rdr.GetOrdinal("LockedAt")), DateTimeKind.Utc) : null;
+        string? systemId = rdr.HasColumn("SystemId") && !rdr.IsDBNull(rdr.GetOrdinal("SystemId"))
+            ? rdr.GetString(rdr.GetOrdinal("SystemId")) : null;
+        bool mustChangePassword = rdr.HasColumn("MustChangePassword") && !rdr.IsDBNull(rdr.GetOrdinal("MustChangePassword"))
+            && rdr.GetBoolean(rdr.GetOrdinal("MustChangePassword"));
+        int? approvedBy = rdr.HasColumn("ApprovedBy") && !rdr.IsDBNull(rdr.GetOrdinal("ApprovedBy"))
+            ? rdr.GetInt32(rdr.GetOrdinal("ApprovedBy")) : null;
+        DateTime? approvedAt = rdr.HasColumn("ApprovedAt") && !rdr.IsDBNull(rdr.GetOrdinal("ApprovedAt"))
+            ? DateTime.SpecifyKind(rdr.GetDateTime(rdr.GetOrdinal("ApprovedAt")), DateTimeKind.Utc) : null;
+        string? rejectedReason = rdr.HasColumn("RejectedReason") && !rdr.IsDBNull(rdr.GetOrdinal("RejectedReason"))
+            ? rdr.GetString(rdr.GetOrdinal("RejectedReason")) : null;
+        byte[]? setupTokenHash = rdr.HasColumn("SetupTokenHash") && !rdr.IsDBNull(rdr.GetOrdinal("SetupTokenHash"))
+            ? (byte[])rdr["SetupTokenHash"] : null;
+        DateTime? setupTokenExpiresAt = rdr.HasColumn("SetupTokenExpiresAt") && !rdr.IsDBNull(rdr.GetOrdinal("SetupTokenExpiresAt"))
+            ? DateTime.SpecifyKind(rdr.GetDateTime(rdr.GetOrdinal("SetupTokenExpiresAt")), DateTimeKind.Utc) : null;
+        DateTime? tempPasswordExpiresAt = rdr.HasColumn("TempPasswordExpiresAt") && !rdr.IsDBNull(rdr.GetOrdinal("TempPasswordExpiresAt"))
+            ? DateTime.SpecifyKind(rdr.GetDateTime(rdr.GetOrdinal("TempPasswordExpiresAt")), DateTimeKind.Utc) : null;
 
         return UserFactory.CreateUser(
             roleId, userId, fullName, email, emailNormalized, passwordHash, salt,
             status, threatScore, isSystemAccount, expiryDate, createdAt, updatedAt, lastLoginAt,
-            failedAttempts, lockoutExpiresAt, lockoutReason, lockedAt);
+            failedAttempts, lockoutExpiresAt, lockoutReason, lockedAt,
+            systemId, mustChangePassword, approvedBy, approvedAt, rejectedReason,
+            setupTokenHash, setupTokenExpiresAt, tempPasswordExpiresAt);
     }
 }
 
@@ -788,19 +1208,27 @@ public class UserService : IUserService
         if (!Enum.IsDefined(typeof(UserRole), request.RoleId))
             throw new ArgumentException("Invalid RoleId.");
 
+        if (request.RoleId == (int)UserRole.SuperUser)
+            throw new AccessDeniedException("Only one bootstrap Super User account is allowed.", PermissionCodes.RoleChange, request.Email);
+
         if (_userRepository.GetByEmail(normalizedEmail) != null)
             throw new FortressException("DUPLICATE_EMAIL: An account with this email already exists.");
 
         byte[] salt = CryptoHelper.GenerateSalt(32);
         byte[] passwordHash = CryptoHelper.HashPassword(request.Password, salt);
+        DateTime tempPwExpires = DateTime.UtcNow.AddHours(24);
 
         User newUser = UserFactory.CreateUser(
             request.RoleId, 0, request.FullName.Trim(), email, normalizedEmail,
             passwordHash, salt, AccountStatus.Active, 0, false, request.ExpiryDate,
-            DateTime.UtcNow, null, null);
+            DateTime.UtcNow, null, null,
+            mustChangePassword: true,
+            approvedBy: actor.UserId,
+            approvedAt: DateTime.UtcNow,
+            tempPasswordExpiresAt: tempPwExpires);
 
         newUser.UserId = _userRepository.Insert(newUser);
-        _auditLogger.Log(actor.UserId, "USER_CREATED", $"UserId:{newUser.UserId}|{newUser.Email}", AuditResult.Allowed);
+        _auditLogger.Log(actor.UserId, "USER_CREATED", $"UserId:{newUser.UserId}|{newUser.Email}|MustChangePw:true", AuditResult.Allowed);
         return MapResponse(newUser, includeSecurityDetails: true);
     }
 
@@ -814,6 +1242,9 @@ public class UserService : IUserService
 
         if (targetUser.IsSystemAccount && request.RoleId != targetUser.RoleId)
             throw new AccessDeniedException("Protected Super User role cannot be demoted or changed.", PermissionCodes.RoleChange, $"User:{targetUserId}");
+
+        if (!targetUser.IsSystemAccount && request.RoleId == (int)UserRole.SuperUser)
+            throw new AccessDeniedException("Cannot promote another account to Super User. Only one protected Super User is allowed.", PermissionCodes.RoleChange, $"User:{targetUserId}");
 
         int previousRoleId = targetUser.RoleId;
         bool roleChanged = request.RoleId != previousRoleId;
@@ -836,6 +1267,9 @@ public class UserService : IUserService
 
         if (!Enum.IsDefined(typeof(UserRole), request.RoleId))
             throw new ArgumentException("Invalid RoleId.");
+
+        if (request.RoleId == (int)UserRole.SuperUser && !targetUser.IsSystemAccount)
+            throw new AccessDeniedException("Only one bootstrap Super User account is allowed.", PermissionCodes.RoleChange, $"User:{targetUserId}");
 
         if (!Enum.TryParse<AccountStatus>(request.Status, true, out AccountStatus parsedStatus))
             throw new ArgumentException("Invalid AccountStatus.");
@@ -860,6 +1294,266 @@ public class UserService : IUserService
         }
         _auditLogger.Log(actor.UserId, "USER_UPDATED", $"UserId:{targetUserId}|Role:{targetUser.RoleId}|Status:{targetUser.Status}", AuditResult.Allowed, null, roleOtpBypassed);
         return MapResponse(targetUser, includeSecurityDetails: true);
+    }
+
+    public IReadOnlyList<UserResponse> GetPendingRegistrations(User actor)
+    {
+        if (actor == null) throw new ArgumentNullException(nameof(actor));
+        if (!_accessGuard.Check(actor, PermissionCodes.UserManage, "Users:Pending"))
+            throw new AccessDeniedException("Super User permission required to review pending registrations.", PermissionCodes.UserManage, "Users:Pending");
+
+        var list = new List<UserResponse>();
+        foreach (User u in _userRepository.GetAll())
+        {
+            if (!u.IsSystemAccount && (u.Status == AccountStatus.PendingApproval
+                || u.Status == AccountStatus.ApprovedPendingPassword
+                || u.Status == AccountStatus.PendingVerification
+                || u.Status == AccountStatus.Rejected))
+            {
+                list.Add(MapResponse(u, includeSecurityDetails: true));
+            }
+        }
+        return list.OrderByDescending(u => u.CreatedAt).ToList();
+    }
+
+    public UserResponse ApproveRegistration(User actor, int targetUserId, int assignedRoleId, string? stepUpOtp = null)
+    {
+        if (actor == null) throw new ArgumentNullException(nameof(actor));
+        if (!_accessGuard.Check(actor, PermissionCodes.UserManage, $"User:{targetUserId}:Approve"))
+            throw new AccessDeniedException("Super User permission required to approve registrations.", PermissionCodes.UserManage, $"User:{targetUserId}");
+
+        User target = _userRepository.GetById(targetUserId)
+            ?? throw new KeyNotFoundException($"User #{targetUserId} was not found.");
+
+        if (target.IsSystemAccount)
+            throw new AccessDeniedException("System Super User does not use registration approval.", PermissionCodes.UserManage, $"User:{targetUserId}");
+
+        if (target.Status == AccountStatus.PendingVerification)
+            throw new FortressException("User must verify their email OTP before administrator approval.");
+
+        if (target.Status != AccountStatus.PendingApproval && target.Status != AccountStatus.Rejected)
+            throw new FortressException($"User account is already '{target.Status}' and not awaiting approval.");
+
+        if (!Enum.IsDefined(typeof(UserRole), assignedRoleId) || assignedRoleId == (int)UserRole.SuperUser)
+            throw new ArgumentException("Assigned role must be Security Admin (2), Vault Manager (3), Member (4), Guest (5), or Auditor (6).");
+
+        bool roleOtpBypassed = false;
+        if (!actor.IsSystemAccount)
+        {
+            if (!_accessGuard.Check(actor, PermissionCodes.RoleChange, $"User:{targetUserId}"))
+                throw new AccessDeniedException("ROLE_CHANGE permission required to assign a role.", PermissionCodes.RoleChange, $"User:{targetUserId}");
+            if (string.IsNullOrWhiteSpace(stepUpOtp))
+                throw new AccessDeniedException("Role assignment requires Step-Up OTP verification.", PermissionCodes.RoleChange, $"User:{targetUserId}");
+            _otpService.VerifyOtp(actor.UserId, OtpPurpose.SENSITIVE_ACTION, stepUpOtp);
+        }
+        else if (string.IsNullOrWhiteSpace(stepUpOtp))
+        {
+            roleOtpBypassed = true;
+        }
+        else
+        {
+            _otpService.VerifyOtp(actor.UserId, OtpPurpose.SENSITIVE_ACTION, stepUpOtp);
+        }
+
+        _userRepository.ApproveUser(targetUserId, assignedRoleId, actor.UserId);
+        target = _userRepository.GetById(targetUserId) ?? target;
+
+        string roleName = RoleNames.FromRoleId(assignedRoleId);
+        _auditLogger.Log(actor.UserId, "ROLE_ASSIGNED", $"UserId:{targetUserId}|Role:{roleName}", AuditResult.Allowed, null, roleOtpBypassed);
+        _auditLogger.Log(actor.UserId, "USER_REGISTRATION_APPROVED", $"UserId:{targetUserId}|{target.Email}|Role:{roleName}", AuditResult.Allowed, null, roleOtpBypassed);
+        return MapResponse(target, includeSecurityDetails: true);
+    }
+
+    public UserResponse RejectRegistration(User actor, int targetUserId, string? reason)
+    {
+        if (actor == null) throw new ArgumentNullException(nameof(actor));
+        if (!_accessGuard.Check(actor, PermissionCodes.UserManage, $"User:{targetUserId}:Reject"))
+            throw new AccessDeniedException("Super User permission required to reject registrations.", PermissionCodes.UserManage, $"User:{targetUserId}");
+
+        User target = _userRepository.GetById(targetUserId)
+            ?? throw new KeyNotFoundException($"User #{targetUserId} was not found.");
+
+        if (target.IsSystemAccount)
+            throw new AccessDeniedException("Protected Super User cannot be rejected.", PermissionCodes.UserManage, $"User:{targetUserId}");
+
+        string resolvedReason = string.IsNullOrWhiteSpace(reason) ? "Registration declined by administrator" : reason.Trim();
+        _userRepository.RejectUser(targetUserId, resolvedReason);
+        _sessionRevoker.RevokeAllForUser(targetUserId);
+
+        target = _userRepository.GetById(targetUserId) ?? target;
+        _auditLogger.Log(actor.UserId, "USER_REGISTRATION_REJECTED", $"UserId:{targetUserId}|{target.Email}|{resolvedReason}", AuditResult.Allowed);
+        return MapResponse(target, includeSecurityDetails: true);
+    }
+
+    public UserResponse ActivateUser(User actor, int targetUserId)
+    {
+        if (actor == null) throw new ArgumentNullException(nameof(actor));
+        if (!_accessGuard.Check(actor, PermissionCodes.UserManage, $"User:{targetUserId}:Activate"))
+            throw new AccessDeniedException("Super User permission required to activate accounts.", PermissionCodes.UserManage, $"User:{targetUserId}");
+
+        User target = _userRepository.GetById(targetUserId)
+            ?? throw new KeyNotFoundException($"User #{targetUserId} was not found.");
+
+        if (target.Status is AccountStatus.PendingVerification or AccountStatus.PendingApproval or AccountStatus.ApprovedPendingPassword)
+            throw new FortressException("Registrations must finish approval and password setup rather than direct activation.");
+
+        _userRepository.UpdateStatus(targetUserId, AccountStatus.Active.ToString());
+        _userRepository.UpdateFailedLoginState(targetUserId, 0, null);
+
+        target = _userRepository.GetById(targetUserId) ?? target;
+        _auditLogger.Log(actor.UserId, "USER_ACTIVATED", $"UserId:{targetUserId}|{target.Email}", AuditResult.Allowed);
+        return MapResponse(target, includeSecurityDetails: true);
+    }
+
+    public UserResponse DeactivateUser(User actor, int targetUserId)
+    {
+        if (actor == null) throw new ArgumentNullException(nameof(actor));
+        if (!_accessGuard.Check(actor, PermissionCodes.UserManage, $"User:{targetUserId}:Deactivate"))
+            throw new AccessDeniedException("Super User permission required to deactivate accounts.", PermissionCodes.UserManage, $"User:{targetUserId}");
+
+        User target = _userRepository.GetById(targetUserId)
+            ?? throw new KeyNotFoundException($"User #{targetUserId} was not found.");
+
+        if (target.IsSystemAccount)
+        {
+            _auditLogger.Log(actor.UserId, "USER_DEACTIVATED", $"UserId:{targetUserId}|Protected SuperUser", AuditResult.Denied);
+            throw new AccessDeniedException("The protected Super User account cannot be deactivated.", PermissionCodes.UserManage, $"User:{targetUserId}");
+        }
+
+        _userRepository.UpdateStatus(targetUserId, AccountStatus.Disabled.ToString());
+        _sessionRevoker.RevokeAllForUser(targetUserId);
+
+        target = _userRepository.GetById(targetUserId) ?? target;
+        _auditLogger.Log(actor.UserId, "USER_DEACTIVATED", $"UserId:{targetUserId}|{target.Email}", AuditResult.Allowed);
+        return MapResponse(target, includeSecurityDetails: true);
+    }
+
+    public ReplaceSuperUserResponse ReplaceSuperUser(
+        User actor,
+        ReplaceSuperUserRequest request,
+        byte[] callerSessionTokenHash,
+        string? successionConnectionString = null)
+    {
+        if (actor == null) throw new ArgumentNullException(nameof(actor));
+        if (request == null) throw new ArgumentNullException(nameof(request));
+
+        if (!actor.IsSystemAccount || actor.RoleId != (int)UserRole.SuperUser || actor.Status != AccountStatus.Active)
+            throw new AccessDeniedException("Only the currently active protected Super User can initiate Super User replacement.", PermissionCodes.RoleChange, "SuperUser:Replace");
+
+        var currentSystemOwner = _userRepository.GetSystemSuperUser();
+        if (currentSystemOwner == null || currentSystemOwner.UserId != actor.UserId)
+            throw new AccessDeniedException("Authenticated caller is not the active system Super User.", PermissionCodes.RoleChange, "SuperUser:Replace");
+
+        if (callerSessionTokenHash == null || callerSessionTokenHash.Length != 32)
+            throw new AccessDeniedException("A valid authenticated Super User session token is required.");
+
+        string cleanSystemId = NormalizeSystemId(request.NewSystemId);
+        if (_userRepository.GetBySystemId(cleanSystemId) != null)
+            throw new FortressException("System ID is already in use.");
+
+        PasswordCredentialPair newCreds = PasswordResetHelper.CreateSaltedCredentials(request.NewPassword);
+        string outgoingStatus = request.DisablePreviousAccount ? AccountStatus.Disabled.ToString() : AccountStatus.Active.ToString();
+
+        User? existingTarget = null;
+        string targetFullName;
+        string targetEmail;
+
+        if (request.ExistingUserId.HasValue && request.ExistingUserId.Value > 0)
+        {
+            existingTarget = _userRepository.GetById(request.ExistingUserId.Value)
+                ?? throw new KeyNotFoundException($"User #{request.ExistingUserId.Value} was not found.");
+
+            if (existingTarget.UserId == actor.UserId)
+                throw new ArgumentException("Select a different user account or create a new individual account for replacement.");
+
+            if (existingTarget.IsSystemAccount || existingTarget.Status != AccountStatus.Active)
+                throw new FortressException("Selected existing user must be an active non-system account.");
+
+            targetFullName = existingTarget.FullName;
+            targetEmail = existingTarget.Email;
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(request.NewFullName))
+                throw new ArgumentException("New Super User full name is required.", nameof(request.NewFullName));
+
+            if (string.IsNullOrWhiteSpace(request.NewEmail) || !request.NewEmail.Contains('@') || !request.NewEmail.Contains('.'))
+                throw new ArgumentException("A valid individual email address is required for the new Super User.", nameof(request.NewEmail));
+
+            targetFullName = request.NewFullName.Trim();
+            targetEmail = request.NewEmail.Trim();
+            if (_userRepository.GetByEmail(targetEmail.ToUpperInvariant()) != null)
+                throw new FortressException("DUPLICATE_EMAIL: An account with this email already exists.");
+        }
+
+        int newSuperUserId;
+        if (_userRepository is UserRepository sqlRepo)
+        {
+            newSuperUserId = sqlRepo.ReplaceSuperUserWithSqlAudit(
+                actor.UserId,
+                callerSessionTokenHash,
+                existingTarget?.UserId,
+                existingTarget == null ? targetFullName : null,
+                existingTarget == null ? targetEmail : null,
+                cleanSystemId,
+                newCreds.PasswordHash,
+                newCreds.Salt,
+                outgoingStatus,
+                request.MustChangePassword,
+                _auditLogger as ITransactionalAuditLogger,
+                successionConnectionString);
+        }
+        else
+        {
+            _userRepository.ReplaceSuperUserInMemory(
+                actor.UserId,
+                existingTarget?.UserId,
+                targetFullName,
+                targetEmail,
+                cleanSystemId,
+                newCreds.PasswordHash,
+                newCreds.Salt,
+                outgoingStatus,
+                request.MustChangePassword,
+                out newSuperUserId);
+
+            _sessionRevoker.RevokeAllForUser(actor.UserId);
+            _sessionRevoker.RevokeAllForUser(newSuperUserId);
+
+            _auditLogger.Log(actor.UserId, "SUPERUSER_REPLACED",
+                $"OutgoingUserId:{actor.UserId}|NewUserId:{newSuperUserId}|SystemId:{cleanSystemId}|OutgoingStatus:{outgoingStatus}",
+                AuditResult.Allowed, "SystemSuccession");
+            _auditLogger.Log(actor.UserId, "SESSION_REVOKED_SUCCESSION",
+                $"RevokedSessionsFor:UserId={actor.UserId},UserId={newSuperUserId}",
+                AuditResult.Allowed, "SystemSuccession");
+        }
+
+        return new ReplaceSuperUserResponse(
+            actor.UserId,
+            outgoingStatus,
+            newSuperUserId,
+            cleanSystemId,
+            targetFullName,
+            targetEmail,
+            true);
+    }
+
+    private static string NormalizeSystemId(string systemId)
+    {
+        if (string.IsNullOrWhiteSpace(systemId))
+            throw new ArgumentException("System ID is required.", nameof(systemId));
+
+        string trimmed = systemId.Trim();
+        if (trimmed.Length < 4 || trimmed.Length > 64)
+            throw new ArgumentException("System ID must be between 4 and 64 characters.", nameof(systemId));
+
+        foreach (char c in trimmed)
+        {
+            if (!(char.IsLetterOrDigit(c) || c == '-' || c == '_'))
+                throw new ArgumentException("System ID can only contain letters, digits, hyphens, and underscores.", nameof(systemId));
+        }
+
+        return trimmed.ToUpperInvariant();
     }
 
     public UserResponse UpdateMyProfile(User actor, UpdateProfileRequest request)
@@ -940,7 +1634,12 @@ public class UserService : IUserService
             lockoutExpiresAt,
             user.IsSystemAccount,
             user.CreatedAt,
-            user.LastLoginAt);
+            user.LastLoginAt,
+            user.SystemId,
+            user.MustChangePassword,
+            user.ApprovedBy,
+            user.ApprovedAt,
+            user.RejectedReason);
     }
 }
 
@@ -954,15 +1653,18 @@ public class UsersController : ControllerBase
     private readonly IUserService _userService;
     private readonly IUserRepository? _userRepository;
     private readonly DatabaseConnection? _db;
+    private readonly IConfiguration? _configuration;
 
     public UsersController(
         IUserService userService,
         IUserRepository? userRepository = null,
-        DatabaseConnection? db = null)
+        DatabaseConnection? db = null,
+        IConfiguration? configuration = null)
     {
         _userService = userService;
         _userRepository = userRepository;
         _db = db;
+        _configuration = configuration;
     }
 
     [HttpGet]
@@ -971,8 +1673,17 @@ public class UsersController : ControllerBase
         var actor = CurrentUser();
         if (actor == null) return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
 
-        ExpireOverdueGuests();
+        GuestExpiryManager.ExpireOverdueGuests(_db);
         return Ok(_userService.GetAllUsers(actor));
+    }
+
+    [HttpGet("pending")]
+    public IActionResult GetPendingUsers()
+    {
+        var actor = CurrentUser();
+        if (actor == null) return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+
+        return Ok(_userService.GetPendingRegistrations(actor));
     }
 
     [HttpGet("{userId:int}")]
@@ -981,7 +1692,7 @@ public class UsersController : ControllerBase
         var actor = CurrentUser();
         if (actor == null) return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
 
-        ExpireOverdueGuests();
+        GuestExpiryManager.ExpireOverdueGuests(_db);
 
         try
         {
@@ -1003,6 +1714,11 @@ public class UsersController : ControllerBase
                 u.FailedLoginAttempts,
                 u.LockoutExpiresAt,
                 u.IsSystemAccount,
+                u.SystemId,
+                u.MustChangePassword,
+                u.ApprovedBy,
+                u.ApprovedAt,
+                u.RejectedReason,
                 u.CreatedAt,
                 u.LastLoginAt,
                 permissions,
@@ -1143,32 +1859,72 @@ public class UsersController : ControllerBase
         catch (KeyNotFoundException ex) { return NotFound(new ApiErrorResponse(404, "NOT_FOUND", ex.Message)); }
     }
 
-    private User? CurrentUser() => HttpContext.Items[SecurityDefaults.CurrentUserItemKey] as User;
-
-    private void ExpireOverdueGuests()
+    [HttpPost("{userId:int}/approve")]
+    public IActionResult ApproveRegistration(int userId, [FromBody] ApproveRegistrationRequest req)
     {
-        if (_db == null)
-            return;
+        var actor = CurrentUser();
+        if (actor == null) return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+
+        try { return Ok(_userService.ApproveRegistration(actor, userId, req.RoleId, req.StepUpOtp)); }
+        catch (KeyNotFoundException ex) { return NotFound(new ApiErrorResponse(404, "NOT_FOUND", ex.Message)); }
+    }
+
+    [HttpPost("{userId:int}/reject")]
+    public IActionResult RejectRegistration(int userId, [FromBody] RejectRegistrationRequest? req)
+    {
+        var actor = CurrentUser();
+        if (actor == null) return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+
+        try { return Ok(_userService.RejectRegistration(actor, userId, req?.Reason)); }
+        catch (KeyNotFoundException ex) { return NotFound(new ApiErrorResponse(404, "NOT_FOUND", ex.Message)); }
+    }
+
+    [HttpPost("{userId:int}/activate")]
+    public IActionResult ActivateUser(int userId)
+    {
+        var actor = CurrentUser();
+        if (actor == null) return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+
+        try { return Ok(_userService.ActivateUser(actor, userId)); }
+        catch (KeyNotFoundException ex) { return NotFound(new ApiErrorResponse(404, "NOT_FOUND", ex.Message)); }
+    }
+
+    [HttpPost("{userId:int}/deactivate")]
+    public IActionResult DeactivateUser(int userId)
+    {
+        var actor = CurrentUser();
+        if (actor == null) return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+
+        try { return Ok(_userService.DeactivateUser(actor, userId)); }
+        catch (KeyNotFoundException ex) { return NotFound(new ApiErrorResponse(404, "NOT_FOUND", ex.Message)); }
+    }
+
+    [HttpPost("replace-superuser")]
+    public IActionResult ReplaceSuperUser([FromBody] ReplaceSuperUserRequest req)
+    {
+        var actor = CurrentUser();
+        if (actor == null) return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+
+        string? authHeader = HttpContext.Request.Headers.Authorization.FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(authHeader) || !authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+            return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Valid session token is required."));
+
+        string rawToken = authHeader["Bearer ".Length..].Trim();
+        byte[] sessionTokenHash = CryptoHelper.ComputeSha256(rawToken);
+        string? successionConnStr = _configuration?.GetConnectionString("SuccessionConnection");
 
         try
         {
-            using var conn = _db.CreateAndOpenConnection();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = @"
-                UPDATE dbo.Users
-                SET Status = 'Expired',
-                    UpdatedAt = SYSUTCDATETIME()
-                WHERE RoleId = 5
-                  AND Status = 'Active'
-                  AND ExpiryDate IS NOT NULL
-                  AND ExpiryDate <= SYSUTCDATETIME();";
-            cmd.ExecuteNonQuery();
+            return Ok(_userService.ReplaceSuperUser(actor, req, sessionTokenHash, successionConnStr));
         }
-        catch
+        catch (KeyNotFoundException ex) { return NotFound(new ApiErrorResponse(404, "NOT_FOUND", ex.Message)); }
+        catch (FortressException ex) when (ex.Message.StartsWith("DUPLICATE_EMAIL:", StringComparison.Ordinal))
         {
-            // Preserve directory availability if guest expiry update cannot execute.
+            return Conflict(new ApiErrorResponse(409, "CONFLICT", "An account with this email already exists."));
         }
     }
+
+    private User? CurrentUser() => HttpContext.Items[SecurityDefaults.CurrentUserItemKey] as User;
 }
 
 [ApiController]

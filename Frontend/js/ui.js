@@ -54,11 +54,15 @@ export function statusBadge(status) {
     case "Sent":
     case "Accepted":
       return `<span class="badge badge-success">${esc(status)}</span>`;
+    case "ApprovedPendingPassword":
+      return `<span class="badge badge-info">Approved (Set Password)</span>`;
     case "PendingVerification":
+    case "PendingApproval":
     case "Pending":
     case "Suspicious":
       return `<span class="badge badge-warn">${esc(status)}</span>`;
     case "Locked":
+    case "Rejected":
     case "Denied":
     case "Failed":
     case "Revoked":

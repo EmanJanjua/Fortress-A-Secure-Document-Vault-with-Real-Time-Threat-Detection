@@ -2,6 +2,7 @@ using Fortress.Shared.Contracts;
 using Fortress.Shared.Database;
 using Fortress.Shared.Models;
 using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Modules.Module17_SystemConfiguration;
 using Fortress.Api.DTOs;
 using Fortress.Api.Middleware;
 using Fortress.Shared.Enums;
@@ -53,28 +54,11 @@ public class SettingsController : ControllerBase
         var existing = _settingRepository.GetByKey(key);
         if (existing == null) return NotFound(new ApiErrorResponse(404, "NOT_FOUND", "Setting key not found."));
 
-        int numVal = ValidateSettingValue(key, req.Value);
+        int numVal = SystemConfigurationPolicy.ValidateSettingValue(key, req.Value);
 
         _settingRepository.UpsertSetting(key, numVal.ToString(), existing.Description);
         _auditLogger.Log(user.UserId, "SYSTEM_SETTING_UPDATED", $"{key}={numVal}", AuditResult.Allowed, "WebApi", isOverride: false);
 
         return Ok(_settingRepository.GetByKey(key));
-    }
-
-    private static int ValidateSettingValue(string key, string? value)
-    {
-        if (string.IsNullOrWhiteSpace(key))
-            throw new ArgumentException("Setting key cannot be empty.", nameof(key));
-
-        if (string.IsNullOrWhiteSpace(value))
-            throw new ArgumentException("Setting value cannot be empty.", nameof(value));
-
-        if (!int.TryParse(value.Trim(), out int numericValue) || numericValue <= 0)
-            throw new ArgumentException("Setting value must be a positive whole number.", nameof(value));
-
-        if (key.Equals("THREAT_CRITICAL_LIMIT", StringComparison.OrdinalIgnoreCase) && numericValue > 100)
-            throw new ArgumentException("THREAT_CRITICAL_LIMIT cannot exceed 100.", nameof(value));
-
-        return numericValue;
     }
 }

@@ -30,7 +30,11 @@ public static class CryptoHelper
 
     public static bool VerifyPassword(string password, byte[] storedHash, byte[] storedSalt)
     {
-        if (string.IsNullOrEmpty(password) || storedHash == null || storedSalt == null)
+        if (string.IsNullOrEmpty(password)
+            || storedHash == null
+            || storedSalt == null
+            || storedHash.Length != HashByteSize
+            || storedSalt.Length != SaltByteSize)
             return false;
 
         byte[] computedHash = HashPassword(password, storedSalt);

@@ -1,8 +1,9 @@
 -- ============================================================================
 -- SEED 03: Bootstrap Super User Account
 -- MODULE: Module01_UserRoleManagement
+-- Default SystemId: SYS-ADMIN-001
 -- Default Email:    admin@fortress.local
--- Default Password: Admin@Fortress2026!
+-- Default Password: Admin@Fortress2026! (MustChangePassword = 1 on first login)
 -- ============================================================================
 
 USE FortressDB;
@@ -27,6 +28,8 @@ BEGIN
         ExpiryDate,
         ThreatScore,
         IsSystemAccount,
+        SystemId,
+        MustChangePassword,
         CreatedAt
     )
     VALUES
@@ -40,6 +43,8 @@ BEGIN
         'Active',
         NULL,
         0,
+        1,
+        'SYS-ADMIN-001',
         1,
         SYSUTCDATETIME()
     );

@@ -17,6 +17,8 @@ using Fortress.Shared.Contracts;
 using Fortress.Shared.Database;
 using System.Text.Json;
 
+DotNetEnv.Env.TraversePath().Load();
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers()
@@ -35,7 +37,8 @@ builder.Services.AddCors(options =>
     {
         policy.WithOrigins(allowedOrigins)
               .WithHeaders("Authorization", "Content-Type", "X-StepUp-Otp")
-              .WithMethods("GET", "POST", "PUT", "DELETE", "OPTIONS");
+              .WithMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
+              .AllowCredentials();
     });
 });
 

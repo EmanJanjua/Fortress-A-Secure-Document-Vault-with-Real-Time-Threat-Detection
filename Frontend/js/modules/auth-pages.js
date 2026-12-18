@@ -8,11 +8,14 @@ import {
 import { navigateTo, getRoleDashboardPath, getQueryParam } from "../router.js";
 import {
   ICONS,
+  esc,
   formatBytes,
   formatUtc,
   showToast,
   bindPasswordToggles
 } from "../ui.js";
+
+const PENDING_EMAIL_HINT_KEY = "fortress_pending_reg_email";
 
 const pageType = document.body.dataset.authPage;
 
@@ -22,6 +25,7 @@ document.addEventListener("DOMContentLoaded", () => {
   bindPasswordToggles();
 
   if (pageType === "welcome") initWelcome();
+  else if (pageType === "superuser-login") initSuperUserLogin();
   else if (pageType === "login") initLogin();
   else if (pageType === "register") initRegister();
   else if (pageType === "otp") initOtp();
@@ -128,18 +132,380 @@ function initWelcome() {
   }
 }
 
+function initSuperUserLogin() {
+  const alertEl = document.getElementById("su-alert");
+  const infoEl = document.getElementById("su-info");
+  const titleEl = document.getElementById("su-title");
+  const subEl = document.getElementById("su-subtitle");
+  const bootForm = document.getElementById("su-bootstrap-form");
+  const loginForm = document.getElementById("su-login-form");
+  const rotateForm = document.getElementById("su-rotate-form");
+  const bootBtn = document.getElementById("su-boot-btn");
+  const loginBtn = document.getElementById("su-login-btn");
+  const rotBtn = document.getElementById("su-rot-btn");
+
+  const showError = msg => {
+    alertEl.textContent = msg;
+    alertEl.classList.remove("hidden");
+  };
+  const clearAlerts = () => {
+    alertEl.classList.add("hidden");
+    infoEl.classList.add("hidden");
+  };
+  const showRotatePanel = () => {
+    bootForm.classList.add("hidden");
+    loginForm.classList.add("hidden");
+    rotateForm.classList.remove("hidden");
+    titleEl.textContent = "Update Super User Password";
+    subEl.textContent = "Replace your initial temporary password before opening the dashboard.";
+  };
+
+  if (getQueryParam("rotate") === "1" && getCurrentUser()?.isSystemAccount) {
+    showRotatePanel();
+  } else {
+    api.getBootstrapStatus().then(status => {
+      if (status?.requiresSetup) {
+        loginForm.classList.add("hidden");
+        bootForm.classList.remove("hidden");
+        titleEl.textContent = "Initial Super User Setup";
+        subEl.textContent = "Configure your unique System ID and administrator password.";
+      }
+    }).catch(() => { /* Keep login form visible if status check fails */ });
+  }
+
+  bootForm?.addEventListener("submit", async e => {
+    e.preventDefault();
+    clearAlerts();
+    const fullName = document.getElementById("su-boot-name").value.trim();
+    const systemId = document.getElementById("su-boot-sysid").value.trim();
+    const notificationEmail = document.getElementById("su-boot-email").value.trim() || null;
+    const password = document.getElementById("su-boot-pw").value;
+    const confirm = document.getElementById("su-boot-confirm").value;
+
+    if (!fullName || !systemId || password.length < 8) {
+      showError("Full name, System ID (4+ chars), and password (minimum 8 characters) are required.");
+      return;
+    }
+    if (password !== confirm) {
+      showError("Passwords do not match.");
+      return;
+    }
+
+    await withSubmitting(bootBtn, "Initializing Super User...", async () => {
+      try {
+        const res = await api.bootstrapSuperUser({ fullName, systemId, password, notificationEmail });
+        bootForm.classList.add("hidden");
+        loginForm.classList.remove("hidden");
+        titleEl.textContent = "Super User Access";
+        subEl.textContent = "Sign in using your protected System ID and password.";
+        document.getElementById("su-system-id").value = res.systemId || systemId;
+        infoEl.textContent = `Super User initialized (${res.systemId}). Enter your System ID and password to sign in.`;
+        infoEl.classList.remove("hidden");
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+  });
+
+  loginForm?.addEventListener("submit", async e => {
+    e.preventDefault();
+    clearAlerts();
+    const systemId = document.getElementById("su-system-id").value.trim();
+    const password = document.getElementById("su-password").value;
+    const device = detectDeviceLabel();
+
+    if (!systemId || !password) {
+      showError("Please enter both your System ID and password.");
+      return;
+    }
+
+    await withSubmitting(loginBtn, "Authenticating System ID...", async () => {
+      try {
+        const res = await api.superUserLogin(systemId, password, device);
+        if (res.mustChangePassword) {
+          document.getElementById("su-rot-current").value = password;
+          showRotatePanel();
+          showToast("Please update your initial temporary password.", "warn");
+          return;
+        }
+        navigateTo(res.dashboardRoute || getRoleDashboardPath(res.user.roleId));
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+  });
+
+  rotateForm?.addEventListener("submit", async e => {
+    e.preventDefault();
+    clearAlerts();
+    const currentPassword = document.getElementById("su-rot-current").value;
+    const newPassword = document.getElementById("su-rot-new").value;
+    const confirm = document.getElementById("su-rot-confirm").value;
+
+    if (!currentPassword || newPassword.length < 8) {
+      showError("Current password and new password (minimum 8 characters) are required.");
+      return;
+    }
+    if (newPassword !== confirm) {
+      showError("New passwords do not match.");
+      return;
+    }
+
+    await withSubmitting(rotBtn, "Saving password...", async () => {
+      try {
+        const res = await api.changeInitialPassword(currentPassword, newPassword);
+        showToast("Super User password updated.", "success");
+        navigateTo(res.dashboardRoute || "pages/dashboards/superuser-dashboard.html");
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+  });
+}
+
 function initLogin() {
+  const loginForm = document.getElementById("login-form");
   const emailInput = document.getElementById("login-email");
   const pwInput = document.getElementById("login-password");
   const deviceInput = document.getElementById("login-device");
   const alertEl = document.getElementById("login-alert");
   const submitBtn = document.getElementById("login-submit-btn");
 
+  const completePanel = document.getElementById("complete-reg-panel");
+  const crAlert = document.getElementById("cr-alert");
+  const crStatusBanner = document.getElementById("cr-status-banner");
+  const crEmailInput = document.getElementById("cr-email");
+  const crCheckBtn = document.getElementById("cr-check-btn");
+  const crRecoveryBox = document.getElementById("cr-recovery-box");
+  const crReissueBtn = document.getElementById("cr-reissue-btn");
+  const crOtpForm = document.getElementById("cr-otp-form");
+  const crOtpInput = document.getElementById("cr-otp-input");
+  const crOtpVerifyBtn = document.getElementById("cr-otp-verify-btn");
+  const crPwForm = document.getElementById("cr-password-form");
+  const crSavePwBtn = document.getElementById("cr-save-pw-btn");
+
+  const rotateForm = document.getElementById("login-rotate-form");
+  const lrAlert = document.getElementById("lr-alert");
+  const lrSaveBtn = document.getElementById("lr-save-btn");
+
   if (deviceInput && !deviceInput.value.trim()) {
     deviceInput.value = detectDeviceLabel();
   }
 
-  document.getElementById("login-form")?.addEventListener("submit", async e => {
+  bindPasswordStrength("cr-new-pw", "cr-pw-fill", "cr-pw-label");
+  crOtpInput?.addEventListener("input", () => {
+    crOtpInput.value = crOtpInput.value.replace(/\D/g, "").slice(0, 6);
+  });
+
+  function showSignInView() {
+    completePanel?.classList.add("hidden");
+    rotateForm?.classList.add("hidden");
+    loginForm?.classList.remove("hidden");
+  }
+
+  function showCompletePanel() {
+    loginForm?.classList.add("hidden");
+    rotateForm?.classList.add("hidden");
+    completePanel?.classList.remove("hidden");
+  }
+
+  function showRotateView() {
+    loginForm?.classList.add("hidden");
+    completePanel?.classList.add("hidden");
+    rotateForm?.classList.remove("hidden");
+  }
+
+  function renderRegistrationStatusResult(res, lookedUpEmail) {
+    crAlert?.classList.add("hidden");
+    crRecoveryBox?.classList.add("hidden");
+    crOtpForm?.classList.add("hidden");
+    crPwForm?.classList.add("hidden");
+    crStatusBanner?.classList.remove("hidden");
+
+    const st = res?.status || "NotFound";
+    if (st === "ApprovedPendingPassword" && res.hasValidSetupToken) {
+      crStatusBanner.innerHTML = `<strong>Approved!</strong> Assigned Role: <strong>${esc(res.assignedRoleName || "Assigned")}</strong>.<br><span class="form-hint">Enter and confirm your permanent password below to activate your account.</span>`;
+      crPwForm?.classList.remove("hidden");
+    } else if (st === "ApprovedPendingPassword" && res.needsOtpRecovery) {
+      crStatusBanner.innerHTML = `<strong>Account Approved!</strong> Your browser does not hold an active setup cookie (different device or expired 7-day token). Verify your email below to resume setup.`;
+      crRecoveryBox?.classList.remove("hidden");
+    } else if (st === "PendingApproval") {
+      crStatusBanner.innerHTML = `<strong>Email Verified (PendingApproval):</strong> A Super User must review your registration and assign your role before you can set your password.`;
+    } else if (st === "PendingVerification") {
+      crStatusBanner.innerHTML = `<strong>Email Not Verified:</strong> Please verify your Sign Up OTP code first (re-submit Sign Up to resend a fresh code).`;
+    } else if (st === "Rejected") {
+      crStatusBanner.innerHTML = `<strong>Registration Declined:</strong> This registration request was rejected by an administrator.`;
+    } else if (st === "Active") {
+      crStatusBanner.innerHTML = `<strong>Account Active:</strong> Your registration is already complete. Use Regular Sign In with your email and password.`;
+      try { localStorage.removeItem(PENDING_EMAIL_HINT_KEY); } catch { /* ignore */ }
+    } else if (lookedUpEmail) {
+      crStatusBanner.innerHTML = `No pending registration found for <strong>${esc(lookedUpEmail)}</strong>.`;
+    } else {
+      crStatusBanner?.classList.add("hidden");
+    }
+  }
+
+  document.getElementById("toggle-complete-reg-btn")?.addEventListener("click", async () => {
+    showCompletePanel();
+    const hint = localStorage.getItem(PENDING_EMAIL_HINT_KEY) || emailInput?.value.trim() || "";
+    if (crEmailInput && hint && !crEmailInput.value) crEmailInput.value = hint;
+    try {
+      const res = await api.registrationStatus(crEmailInput?.value.trim() || null);
+      if (res && res.status && res.status !== "NotFound") {
+        renderRegistrationStatusResult(res, crEmailInput?.value.trim() || "");
+      }
+    } catch { /* user can check manually */ }
+  });
+
+  document.getElementById("cr-back-signin-btn")?.addEventListener("click", showSignInView);
+
+  if (getQueryParam("rotate") === "1" && getCurrentUser() && !getCurrentUser().isSystemAccount) {
+    showRotateView();
+  } else {
+    const hint = localStorage.getItem(PENDING_EMAIL_HINT_KEY) || "";
+    if (crEmailInput && hint) crEmailInput.value = hint;
+    if (getQueryParam("complete") === "1") {
+      showCompletePanel();
+      api.registrationStatus(hint || null).then(res => {
+        if (res && res.status !== "NotFound") renderRegistrationStatusResult(res, hint);
+      }).catch(() => { });
+    } else if (hint) {
+      api.registrationStatus(hint).then(res => {
+        if (res && (res.status === "ApprovedPendingPassword" || res.status === "PendingApproval")) {
+          showCompletePanel();
+          renderRegistrationStatusResult(res, hint);
+        }
+      }).catch(() => { });
+    }
+  }
+
+  document.getElementById("cr-status-form")?.addEventListener("submit", async e => {
+    e.preventDefault();
+    crAlert?.classList.add("hidden");
+    const email = crEmailInput.value.trim();
+    if (!email) {
+      crAlert.textContent = "Enter the email address you used during Sign Up.";
+      crAlert.classList.remove("hidden");
+      return;
+    }
+    try { localStorage.setItem(PENDING_EMAIL_HINT_KEY, email); } catch { /* ignore */ }
+    await withSubmitting(crCheckBtn, "Checking status...", async () => {
+      try {
+        const res = await api.registrationStatus(email);
+        renderRegistrationStatusResult(res, email);
+      } catch (err) {
+        crAlert.textContent = err.message;
+        crAlert.classList.remove("hidden");
+      }
+    });
+  });
+
+  crReissueBtn?.addEventListener("click", async () => {
+    crAlert?.classList.add("hidden");
+    const email = crEmailInput.value.trim();
+    if (!email) {
+      crAlert.textContent = "Enter your email address first.";
+      crAlert.classList.remove("hidden");
+      return;
+    }
+    await withSubmitting(crReissueBtn, "Sending verification code...", async () => {
+      try {
+        await api.reissueSetupRecoveryOtp(email);
+        crOtpForm?.classList.remove("hidden");
+        if (crOtpInput) { crOtpInput.value = ""; crOtpInput.focus(); }
+        showToast("Verification code sent to your registered email.", "info");
+      } catch (err) {
+        crAlert.textContent = err.message;
+        crAlert.classList.remove("hidden");
+      }
+    });
+  });
+
+  crOtpForm?.addEventListener("submit", async e => {
+    e.preventDefault();
+    crAlert?.classList.add("hidden");
+    const email = crEmailInput.value.trim();
+    const otp = crOtpInput.value.trim();
+    if (!email || !/^\d{6}$/.test(otp)) {
+      crAlert.textContent = "Enter your email and 6-digit verification code.";
+      crAlert.classList.remove("hidden");
+      return;
+    }
+    await withSubmitting(crOtpVerifyBtn, "Verifying...", async () => {
+      try {
+        const res = await api.verifySetupRecoveryOtp(email, otp);
+        renderRegistrationStatusResult({
+          status: res.status,
+          assignedRoleName: res.assignedRoleName,
+          hasValidSetupToken: true,
+          needsOtpRecovery: false
+        }, email);
+        showToast("Email verified. You can now set your permanent password.", "success");
+      } catch (err) {
+        crAlert.textContent = err.message;
+        crAlert.classList.remove("hidden");
+      }
+    });
+  });
+
+  crPwForm?.addEventListener("submit", async e => {
+    e.preventDefault();
+    crAlert?.classList.add("hidden");
+    const email = crEmailInput.value.trim();
+    const pw = document.getElementById("cr-new-pw").value;
+    const confirm = document.getElementById("cr-confirm-pw").value;
+    if (pw.length < 8) {
+      crAlert.textContent = "Permanent password must be at least 8 characters long.";
+      crAlert.classList.remove("hidden");
+      return;
+    }
+    if (pw !== confirm) {
+      crAlert.textContent = "Passwords do not match.";
+      crAlert.classList.remove("hidden");
+      return;
+    }
+    await withSubmitting(crSavePwBtn, "Activating account...", async () => {
+      try {
+        const session = await api.completeRegistration(email || null, pw, detectDeviceLabel());
+        try { localStorage.removeItem(PENDING_EMAIL_HINT_KEY); } catch { /* ignore */ }
+        showToast("Registration complete! Opening your dashboard.", "success");
+        navigateTo(session.dashboardRoute || getRoleDashboardPath(session.user.roleId));
+      } catch (err) {
+        crAlert.textContent = err.message;
+        crAlert.classList.remove("hidden");
+      }
+    });
+  });
+
+  rotateForm?.addEventListener("submit", async e => {
+    e.preventDefault();
+    lrAlert?.classList.add("hidden");
+    const curr = document.getElementById("lr-current").value;
+    const next = document.getElementById("lr-new").value;
+    const conf = document.getElementById("lr-confirm").value;
+    if (!curr || next.length < 8) {
+      lrAlert.textContent = "Current temporary password and new password (8+ chars) are required.";
+      lrAlert.classList.remove("hidden");
+      return;
+    }
+    if (next !== conf) {
+      lrAlert.textContent = "New passwords do not match.";
+      lrAlert.classList.remove("hidden");
+      return;
+    }
+    await withSubmitting(lrSaveBtn, "Updating password...", async () => {
+      try {
+        const res = await api.changeRequiredPassword(curr, next);
+        showToast("Permanent password saved.", "success");
+        navigateTo(res.dashboardRoute || getRoleDashboardPath(res.user.roleId));
+      } catch (err) {
+        lrAlert.textContent = err.message;
+        lrAlert.classList.remove("hidden");
+      }
+    });
+  });
+
+  loginForm?.addEventListener("submit", async e => {
     e.preventDefault();
     alertEl.classList.add("hidden");
     const email = emailInput.value.trim();
@@ -174,30 +540,23 @@ function initLogin() {
 function initRegister() {
   const alertEl = document.getElementById("reg-alert");
   const submitBtn = document.getElementById("reg-submit-btn");
-  bindPasswordStrength("reg-password", "reg-pw-fill", "reg-pw-label");
 
   document.getElementById("register-form")?.addEventListener("submit", async e => {
     e.preventDefault();
     alertEl.classList.add("hidden");
     const fullName = document.getElementById("reg-fullname").value.trim();
     const email = document.getElementById("reg-email").value.trim();
-    const password = document.getElementById("reg-password").value;
-    const confirm = document.getElementById("reg-confirm").value;
 
-    if (!fullName || !email || password.length < 8) {
-      alertEl.textContent = "Full name, valid email address, and password (minimum 8 characters) are required.";
-      alertEl.classList.remove("hidden");
-      return;
-    }
-    if (password !== confirm) {
-      alertEl.textContent = "Passwords do not match.";
+    if (!fullName || !email || !email.includes("@")) {
+      alertEl.textContent = "Full name and a valid email address are required.";
       alertEl.classList.remove("hidden");
       return;
     }
 
-    await withSubmitting(submitBtn, "Creating account & sending OTP...", async () => {
+    await withSubmitting(submitBtn, "Sending verification OTP...", async () => {
       try {
-        const res = await api.register(fullName, email, password);
+        const res = await api.register(fullName, email, null);
+        try { localStorage.setItem(PENDING_EMAIL_HINT_KEY, res.email || email); } catch { /* ignore */ }
         setPendingAuth({
           purpose: "REGISTER",
           userId: res.userId,
@@ -277,12 +636,23 @@ function initOtp() {
         if (pending.purpose === "REGISTER") {
           await api.verifyRegisterOtp(pending.userId, code);
           clearPendingAuth();
-          showToast("Account activated! Please sign in.", "success");
-          navigateTo("pages/auth/login.html");
+          clearInterval(interval);
+          document.getElementById("otp-form")?.classList.add("hidden");
+          document.getElementById("otp-info-banner")?.classList.add("hidden");
+          document.getElementById("otp-pending-approval-box")?.classList.remove("hidden");
+          showToast("Email verified! Awaiting Super User approval.", "success");
         } else {
           const session = await api.verifyLoginOtp(pending.userId, code, pending.deviceName || detectDeviceLabel());
           clearPendingAuth();
-          navigateTo(getRoleDashboardPath(session.user.roleId));
+          if (session.mustChangePassword) {
+            if (session.user?.isSystemAccount) {
+              navigateTo("pages/auth/superuser-login.html", { rotate: "1" });
+            } else {
+              navigateTo("pages/auth/login.html", { rotate: "1" });
+            }
+            return;
+          }
+          navigateTo(session.dashboardRoute || getRoleDashboardPath(session.user.roleId));
         }
       } catch (err) {
         alertEl.textContent = err.message;

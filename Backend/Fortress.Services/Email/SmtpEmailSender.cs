@@ -25,22 +25,22 @@ public class SmtpEmailSender : IRichEmailSender
     public SmtpEmailSender(IConfiguration configuration, bool isDevelopment = false)
     {
         var emailOpts = EmailOptions.FromConfiguration(configuration);
-        _host = emailOpts.Smtp.Host;
-        _port = emailOpts.Smtp.Port;
+        _host = (emailOpts.Smtp.Host ?? "smtp.gmail.com").Trim();
+        _port = emailOpts.Smtp.Port > 0 ? emailOpts.Smtp.Port : 587;
         _enableSsl = emailOpts.Smtp.EnableSsl;
-        _fromEmail = emailOpts.Smtp.FromEmail;
-        _password = emailOpts.Smtp.Password;
+        _fromEmail = (emailOpts.Smtp.FromEmail ?? string.Empty).Trim();
+        _password = (emailOpts.Smtp.Password ?? string.Empty).Replace(" ", string.Empty).Trim();
         _allowDevFallback = isDevelopment && emailOpts.EnableConsoleFallback;
         _isConfigured = !string.IsNullOrWhiteSpace(_fromEmail) && !string.IsNullOrWhiteSpace(_password);
     }
 
     public SmtpEmailSender(string host, int port, bool enableSsl, string fromEmail, string password, bool allowDevFallback = false)
     {
-        _host = host;
-        _port = port;
+        _host = (host ?? "smtp.gmail.com").Trim();
+        _port = port > 0 ? port : 587;
         _enableSsl = enableSsl;
-        _fromEmail = fromEmail;
-        _password = password;
+        _fromEmail = (fromEmail ?? string.Empty).Trim();
+        _password = (password ?? string.Empty).Replace(" ", string.Empty).Trim();
         _allowDevFallback = allowDevFallback;
         _isConfigured = !string.IsNullOrWhiteSpace(_fromEmail) && !string.IsNullOrWhiteSpace(_password);
     }
@@ -122,9 +122,11 @@ public class SmtpEmailSender : IRichEmailSender
         {
             using var client = new SmtpClient(_host, _port)
             {
+                DeliveryMethod = SmtpDeliveryMethod.Network,
+                UseDefaultCredentials = false,
                 EnableSsl = _enableSsl,
                 Credentials = new NetworkCredential(_fromEmail, _password),
-                Timeout = 10000
+                Timeout = 20000
             };
 
             using var message = new MailMessage

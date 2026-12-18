@@ -1,9 +1,9 @@
-using System.Net;
 using Fortress.Core.Interfaces;
 using Fortress.Core.Models.Domain;
 using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Modules.Module12_ThreatScoring;
+using Fortress.Modules.Module15_Notifications;
 using Fortress.Services.Email;
-using Fortress.Shared.Constants;
 using Fortress.Shared.Contracts;
 using Fortress.Shared.Enums;
 
@@ -56,14 +56,14 @@ public class ThreatEngine : IThreatEngine
         var user = _userRepository.GetById(userId);
         if (user == null) return;
 
-        int newScore = Math.Clamp(user.ThreatScore + points, 0, 100);
+        int newScore = ThreatScorePolicy.AddPoints(user.ThreatScore, points);
         _userRepository.UpdateThreatScore(userId, newScore);
         user.ThreatScore = newScore;
 
         _auditLogger.Log(userId, "THREAT_EVENT_RECORDED", $"{eventType} (+{points} pts) -> Total: {newScore}", AuditResult.Allowed);
 
         // Check if critical threshold reached -> Auto-lock, revoke active sessions, and alert Super User
-        if (newScore >= SecurityDefaults.CriticalThreatLimit && !user.IsSystemAccount && !user.IsLocked())
+        if (ThreatScorePolicy.ShouldAutoLock(newScore, user.IsSystemAccount, user.IsLocked()))
         {
             string reason = $"ThreatScore {newScore} crossed critical threshold ({eventType})";
             _userRepository.LockUser(userId, reason);
@@ -86,17 +86,12 @@ public class ThreatEngine : IThreatEngine
         var user = _userRepository.GetById(userId);
         if (user == null || user.ThreatScore <= 0 || user.IsLocked()) return;
 
-        int newScore = Math.Max(0, user.ThreatScore - points);
+        int newScore = ThreatScorePolicy.ReducePoints(user.ThreatScore, points);
         _userRepository.UpdateThreatScore(userId, newScore);
         _auditLogger.Log(userId, "THREAT_SCORE_DECAY", $"-{points} pts -> Total: {newScore}", AuditResult.Allowed);
     }
 
-    public ThreatLevel GetThreatLevel(int threatScore) => threatScore switch
-    {
-        >= SecurityDefaults.CriticalThreatLimit => ThreatLevel.Critical,
-        >= SecurityDefaults.SuspiciousThreatLimit => ThreatLevel.Suspicious,
-        _ => ThreatLevel.Normal
-    };
+    public ThreatLevel GetThreatLevel(int threatScore) => ThreatScorePolicy.GetThreatLevel(threatScore);
 
     private void NotifySuperUserOfLockout(User lockedUser, string triggeringEvent, int threatScore)
     {
@@ -106,12 +101,13 @@ public class ThreatEngine : IThreatEngine
             var superUser = allUsers.FirstOrDefault(u => u.RoleId == (int)UserRole.SuperUser || u.IsSystemAccount);
             if (superUser == null) return;
 
-            string subject = EmailSecurityHelper.SanitizeHeaderValue($"Fortress Security Alert: Account Locked ({WebUtility.HtmlEncode(lockedUser.Email)})");
+            var alertMessage = NotificationMessageHelper.BuildLockoutAlert(superUser.Email, lockedUser.Email, triggeringEvent, threatScore);
+            string subject = EmailSecurityHelper.SanitizeHeaderValue(alertMessage.Subject);
             int? notifId = _notificationRepository?.Insert(new EmailNotification
             {
                 UserId = superUser.UserId,
                 Email = superUser.Email,
-                NotificationType = "SECURITY_ALERT",
+                NotificationType = alertMessage.NotificationType,
                 Subject = subject,
                 Status = "Pending"
             });

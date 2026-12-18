@@ -1,5 +1,6 @@
 using Fortress.Modules.Module07_FileManagement;
 using Fortress.Modules.Module06_VaultManagement;
+using Fortress.Modules.Module09_SecureFileSharing;
 using Fortress.Shared.Contracts;
 using Fortress.Shared.Database;
 using Fortress.Shared.Models;
@@ -73,14 +74,11 @@ public class ShareService
 
         _otpService.VerifyOtp(creator.UserId, OtpPurpose.SENSITIVE_ACTION, stepUpOtp);
 
-        // 3. Validate bounds & generate cryptographic token
-        if (durationMinutes <= 0 || durationMinutes > 60 * 24 * 30)
-            throw new ArgumentException("DurationMinutes must be between 1 minute and 30 days.", nameof(durationMinutes));
-        if (maxViews <= 0 || maxViews > 1000)
-            throw new ArgumentException("MaxViews must be between 1 and 1000.", nameof(maxViews));
-
-        string rawToken = CryptoHelper.GenerateSharingToken();
-        byte[] tokenHash = CryptoHelper.ComputeSha256(rawToken);
+        // 3. Validate bounds & generate cryptographic token via Module 09
+        ShareLinkRules.ValidateCreateParameters(durationMinutes, maxViews);
+        var generatedToken = ShareLinkRules.GenerateTokenPair();
+        string rawToken = generatedToken.RawToken;
+        byte[] tokenHash = generatedToken.TokenHash;
 
         var link = new ShareLink
         {

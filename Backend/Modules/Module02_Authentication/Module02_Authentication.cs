@@ -28,14 +28,19 @@ public class AuthenticationWorkflow
 {
     public static void ValidateRegistrationInputs(string fullName, string email, string password)
     {
+        ValidateRegistrationProfileInputs(fullName, email);
+
+        if (string.IsNullOrWhiteSpace(password) || password.Length < SecurityDefaults.MinimumPasswordLength)
+            throw new ArgumentException($"Password must be at least {SecurityDefaults.MinimumPasswordLength} characters long.", nameof(password));
+    }
+
+    public static void ValidateRegistrationProfileInputs(string fullName, string email)
+    {
         if (string.IsNullOrWhiteSpace(fullName))
             throw new ArgumentException("Full name is required.", nameof(fullName));
 
         if (string.IsNullOrWhiteSpace(email) || !email.Contains('@') || !email.Contains('.'))
             throw new ArgumentException("A valid email address is required.", nameof(email));
-
-        if (string.IsNullOrWhiteSpace(password) || password.Length < SecurityDefaults.MinimumPasswordLength)
-            throw new ArgumentException($"Password must be at least {SecurityDefaults.MinimumPasswordLength} characters long.", nameof(password));
     }
 
     public static void EnsureAccountCanSignIn(User user)
@@ -58,6 +63,15 @@ public class AuthenticationWorkflow
 
         if (user.Status == AccountStatus.PendingVerification)
             throw new FortressException("Account pending email verification. Please verify your registration OTP first.");
+
+        if (user.Status == AccountStatus.PendingApproval)
+            throw new AccessDeniedException("Email verified. Your account is pending Super User approval and role assignment.");
+
+        if (user.Status == AccountStatus.ApprovedPendingPassword)
+            throw new AccessDeniedException("Your account has been approved. Use 'Complete Registration / Set Password' to set your permanent password first.");
+
+        if (user.Status == AccountStatus.Rejected)
+            throw new AccessDeniedException("Your registration request was declined by an administrator.");
 
         if (user.Status is AccountStatus.Frozen or AccountStatus.Disabled)
             throw new AccessDeniedException($"Account is {user.Status}. Access denied.");

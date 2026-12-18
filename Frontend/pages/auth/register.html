@@ -31,7 +31,7 @@
 
         <div class="auth-card-header">
           <h1 class="auth-card-title">Create account</h1>
-          <p class="auth-card-subtitle">We&apos;ll send a verification code to your email.</p>
+          <p class="auth-card-subtitle">Enter your name and email. After OTP verification and Super User approval, you will set your permanent password.</p>
         </div>
 
         <div id="reg-alert" class="alert alert-danger hidden" role="alert"></div>
@@ -47,30 +47,8 @@
             <input id="reg-email" type="email" class="form-control" autocomplete="email" maxlength="254" placeholder="name@company.com" required />
           </div>
 
-          <div class="form-group">
-            <label class="form-label" for="reg-password">Password</label>
-            <div class="input-with-action">
-              <input id="reg-password" type="password" class="form-control" autocomplete="new-password" placeholder="Minimum 8 characters" required />
-              <button type="button" class="input-eye-btn" data-toggle-password="reg-password" aria-label="Toggle password"></button>
-            </div>
-            <div class="pw-meter-wrap" aria-live="polite">
-              <div class="pw-meter-track">
-                <div id="reg-pw-fill" class="pw-meter-fill"></div>
-              </div>
-              <div id="reg-pw-label" class="pw-meter-text">Minimum 8 characters.</div>
-            </div>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label" for="reg-confirm">Confirm Password</label>
-            <div class="input-with-action">
-              <input id="reg-confirm" type="password" class="form-control" autocomplete="new-password" placeholder="Re-enter password" required />
-              <button type="button" class="input-eye-btn" data-toggle-password="reg-confirm" aria-label="Toggle confirm password"></button>
-            </div>
-          </div>
-
           <div class="auth-actions-stack">
-            <button type="submit" class="auth-btn-primary" id="reg-submit-btn">Create Account</button>
+            <button type="submit" class="auth-btn-primary" id="reg-submit-btn">Send Verification Code</button>
           </div>
         </form>
 

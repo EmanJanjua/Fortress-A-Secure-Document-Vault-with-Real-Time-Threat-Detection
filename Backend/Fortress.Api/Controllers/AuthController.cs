@@ -2,9 +2,12 @@ using Fortress.Api.DTOs;
 using Fortress.Api.Middleware;
 using Fortress.Core.Interfaces;
 using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Modules.Module02_Authentication;
 using Fortress.Services.Authentication;
+using Fortress.Shared.Api;
 using Fortress.Shared.Contracts;
 using Fortress.Shared.Enums;
+using Fortress.Shared.Constants;
 using Fortress.Shared.Models;
 using Microsoft.AspNetCore.Mvc;
 
@@ -37,6 +40,112 @@ public class AuthController : ControllerBase
         _challengeTokens = challengeTokens ?? new OtpChallengeTokenService();
     }
 
+    [HttpGet("bootstrap-status")]
+    public IActionResult GetBootstrapStatus()
+    {
+        bool initialized = _authService.IsSuperUserBootstrapped();
+        return Ok(new { isInitialized = initialized, requiresSetup = !initialized });
+    }
+
+    [HttpPost("bootstrap-superuser")]
+    public IActionResult BootstrapSuperUser([FromBody] BootstrapSuperUserRequest req)
+    {
+        try
+        {
+            var superUser = _authService.BootstrapSuperUser(req.FullName, req.SystemId, req.Password, req.NotificationEmail);
+            return StatusCode(StatusCodes.Status201Created, new
+            {
+                userId = superUser.UserId,
+                fullName = superUser.FullName,
+                systemId = superUser.SystemId,
+                roleId = superUser.RoleId,
+                roleName = RoleNames.FromRoleId(superUser.RoleId),
+                message = "Protected Super User initialized. Sign in with your System ID and password."
+            });
+        }
+        catch (Fortress.Shared.Exceptions.FortressException ex) when (ex.Message.StartsWith("DUPLICATE_BOOTSTRAP:", StringComparison.Ordinal))
+        {
+            return Conflict(new ApiErrorResponse(409, "ALREADY_INITIALIZED", "Initial Super User has already been set up."));
+        }
+    }
+
+    [HttpPost("superuser-login")]
+    public IActionResult SuperUserLogin([FromBody] SuperUserLoginRequest req)
+    {
+        string? ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+        string device = string.IsNullOrWhiteSpace(req.DeviceName) ? "WebBrowser" : req.DeviceName.Trim();
+        var (user, rawToken, session) = _authService.LoginSuperUserBySystemId(req.SystemId, req.Password, device, ip);
+        var permissions = _userRepository.GetUserPermissions(user.UserId);
+
+        return Ok(new
+        {
+            sessionToken = rawToken,
+            sessionId = session.SessionId,
+            expiresAt = session.ExpiresAt,
+            mustChangePassword = user.MustChangePassword,
+            dashboardRoute = AuthenticationWorkflow.GetDashboardRouteForRole(user.RoleId),
+            user = MapAuthenticatedUserDto(user, permissions)
+        });
+    }
+
+    [RequireAuth]
+    [HttpPost("change-initial-password")]
+    public IActionResult ChangeInitialPassword([FromBody] ChangeInitialPasswordRequest req)
+    {
+        var user = HttpContext.GetCurrentUser();
+        if (user == null)
+            return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+
+        var updated = _authService.ChangeInitialSuperUserPassword(user, req.CurrentPassword, req.NewPassword);
+        var permissions = _userRepository.GetUserPermissions(updated.UserId);
+
+        return Ok(new
+        {
+            changed = true,
+            mustChangePassword = updated.MustChangePassword,
+            dashboardRoute = AuthenticationWorkflow.GetDashboardRouteForRole(updated.RoleId),
+            user = MapAuthenticatedUserDto(updated, permissions)
+        });
+    }
+
+    [RequireAuth]
+    [HttpPost("change-required-password")]
+    [HttpPost("change-password")]
+    public IActionResult ChangeRequiredPassword([FromBody] ChangeInitialPasswordRequest req)
+    {
+        var user = HttpContext.GetCurrentUser();
+        if (user == null)
+            return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+
+        var updated = _authService.ChangeRequiredPassword(user, req.CurrentPassword, req.NewPassword);
+        var permissions = _userRepository.GetUserPermissions(updated.UserId);
+
+        return Ok(new
+        {
+            changed = true,
+            mustChangePassword = updated.MustChangePassword,
+            dashboardRoute = AuthenticationWorkflow.GetDashboardRouteForRole(updated.RoleId),
+            user = MapAuthenticatedUserDto(updated, permissions)
+        });
+    }
+
+    [RequireAuth]
+    [HttpGet("me")]
+    public IActionResult Me()
+    {
+        var user = HttpContext.GetCurrentUser();
+        if (user == null)
+            return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+
+        var permissions = _userRepository.GetUserPermissions(user.UserId);
+        return Ok(new
+        {
+            mustChangePassword = user.MustChangePassword,
+            dashboardRoute = AuthenticationWorkflow.GetDashboardRouteForRole(user.RoleId),
+            user = MapAuthenticatedUserDto(user, permissions)
+        });
+    }
+
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LoginRequest req)
     {
@@ -67,7 +176,7 @@ public class AuthController : ControllerBase
             email = user.Email,
             status = user.Status.ToString(),
             purpose = OtpPurpose.REGISTER.ToString(),
-            message = "Account registered. Check your email for the verification OTP."
+            message = "Account registered. Verify your email OTP so a Super User can review and assign your role."
         });
     }
 
@@ -137,8 +246,20 @@ public class AuthController : ControllerBase
         if (purpose == OtpPurpose.REGISTER)
         {
             int uid = req.UserId ?? throw new ArgumentException("UserId is required for registration verification.");
-            bool ok = _authService.VerifyRegistrationOtp(uid, req.OtpCode);
-            return Ok(new { activated = ok, status = AccountStatus.Active.ToString() });
+            var (ok, rawSetupToken, expiresAtUtc, _) = _authService.VerifyRegistrationOtpWithSetupToken(uid, req.OtpCode);
+            if (ok && !string.IsNullOrEmpty(rawSetupToken) && expiresAtUtc.HasValue)
+            {
+                AppendSetupTokenCookie(rawSetupToken, expiresAtUtc.Value);
+            }
+            return Ok(new
+            {
+                activated = false,
+                pendingApproval = ok,
+                status = AccountStatus.PendingApproval.ToString(),
+                setupCookieSet = ok && !string.IsNullOrEmpty(rawSetupToken),
+                setupTokenExpiresAt = expiresAtUtc,
+                message = "Email verified. Your account is now pending Super User approval and role assignment."
+            });
         }
 
         if (purpose == OtpPurpose.LOGIN)
@@ -156,18 +277,9 @@ public class AuthController : ControllerBase
                 sessionToken = rawToken,
                 sessionId = session.SessionId,
                 expiresAt = session.ExpiresAt,
-                user = new
-                {
-                    user.UserId,
-                    user.FullName,
-                    user.Email,
-                    user.RoleId,
-                    status = user.Status.ToString(),
-                    user.ThreatScore,
-                    user.IsSystemAccount,
-                    user.ExpiryDate,
-                    permissions
-                }
+                mustChangePassword = user.MustChangePassword,
+                dashboardRoute = AuthenticationWorkflow.GetDashboardRouteForRole(user.RoleId),
+                user = MapAuthenticatedUserDto(user, permissions)
             });
         }
 
@@ -208,6 +320,91 @@ public class AuthController : ControllerBase
         return Ok(new { reset = true });
     }
 
+    [HttpPost("registration-status")]
+    public IActionResult GetRegistrationStatus([FromBody] RegistrationStatusRequest? req)
+    {
+        string? setupCookie = HttpContext.Request.Cookies[SetupTokenCookieName];
+        var (status, assignedRoleName, hasValidSetupToken, needsOtpRecovery) =
+            _authService.GetRegistrationStatus(req?.Email, setupCookie);
+
+        return Ok(new
+        {
+            status,
+            assignedRoleName,
+            hasValidSetupToken,
+            needsOtpRecovery
+        });
+    }
+
+    [HttpPost("setup-token/reissue")]
+    public async Task<IActionResult> ReissueSetupRecoveryOtp([FromBody] SetupRecoveryRequestDto req)
+    {
+        await _authService.RequestApprovedSetupRecoveryOtpAsync(req.Email);
+        return Ok(new
+        {
+            sent = true,
+            message = "If your account is approved and awaiting password setup, a 6-digit verification code has been sent."
+        });
+    }
+
+    [HttpPost("setup-token/verify")]
+    public IActionResult VerifySetupRecoveryOtp([FromBody] SetupRecoveryVerifyDto req)
+    {
+        var (user, rawToken, expiresAtUtc) = _authService.VerifyApprovedSetupRecoveryOtp(req.Email, req.OtpCode);
+        AppendSetupTokenCookie(rawToken, expiresAtUtc);
+        return Ok(new
+        {
+            verified = true,
+            status = user.Status.ToString(),
+            assignedRoleName = RoleNames.FromRoleId(user.RoleId),
+            setupTokenExpiresAt = expiresAtUtc
+        });
+    }
+
+    [HttpPost("complete-registration")]
+    public IActionResult CompleteRegistration([FromBody] CompleteRegistrationDto req)
+    {
+        string? rawSetupToken = HttpContext.Request.Cookies[SetupTokenCookieName];
+        string? ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+        string device = string.IsNullOrWhiteSpace(req.DeviceName) ? "WebBrowser" : req.DeviceName.Trim();
+
+        var (user, rawSessionToken, session) = _authService.CompleteApprovedRegistration(
+            req.Email, rawSetupToken, req.NewPassword, device, ip);
+
+        HttpContext.Response.Cookies.Delete(SetupTokenCookieName, new CookieOptions
+        {
+            Path = "/api/auth",
+            HttpOnly = true,
+            SameSite = SameSiteMode.Strict,
+            Secure = HttpContext.Request.IsHttps
+        });
+
+        var permissions = _userRepository.GetUserPermissions(user.UserId);
+        return Ok(new
+        {
+            sessionToken = rawSessionToken,
+            sessionId = session.SessionId,
+            expiresAt = session.ExpiresAt,
+            mustChangePassword = user.MustChangePassword,
+            dashboardRoute = AuthenticationWorkflow.GetDashboardRouteForRole(user.RoleId),
+            user = MapAuthenticatedUserDto(user, permissions)
+        });
+    }
+
+    private const string SetupTokenCookieName = "fortress_setup_token";
+
+    private void AppendSetupTokenCookie(string rawToken, DateTime expiresAtUtc)
+    {
+        HttpContext.Response.Cookies.Append(SetupTokenCookieName, rawToken, new CookieOptions
+        {
+            HttpOnly = true,
+            SameSite = SameSiteMode.Strict,
+            Secure = HttpContext.Request.IsHttps,
+            Path = "/api/auth",
+            Expires = new DateTimeOffset(DateTime.SpecifyKind(expiresAtUtc, DateTimeKind.Utc))
+        });
+    }
+
     [HttpPost("logout")]
     public IActionResult Logout()
     {
@@ -219,6 +416,22 @@ public class AuthController : ControllerBase
         }
         return Ok(new { loggedOut = true });
     }
+
+    private static object MapAuthenticatedUserDto(User user, IReadOnlyList<string> permissions) => new
+    {
+        user.UserId,
+        user.FullName,
+        user.Email,
+        user.SystemId,
+        user.RoleId,
+        roleName = RoleNames.FromRoleId(user.RoleId),
+        status = user.Status.ToString(),
+        user.ThreatScore,
+        user.IsSystemAccount,
+        user.MustChangePassword,
+        user.ExpiryDate,
+        permissions
+    };
 
     private User? ResolveTargetUser(SendOtpRequest req)
     {

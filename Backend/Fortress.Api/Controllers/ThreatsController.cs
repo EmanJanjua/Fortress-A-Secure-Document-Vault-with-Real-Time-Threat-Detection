@@ -1,5 +1,5 @@
-using System.Text;
 using Fortress.Modules.Module06_VaultManagement;
+using Fortress.Modules.Module16_DashboardAnalytics;
 using Fortress.Shared.Contracts;
 using Fortress.Shared.Database;
 using Fortress.Shared.Models;
@@ -57,8 +57,8 @@ public class ThreatsController : ControllerBase
             .OrderByDescending(u => u.ThreatScore)
             .FirstOrDefault();
 
-        int failedLoginsCount = CountFailedLogins(_db);
-        var (peakDay, peakDayCount) = FindHighestSuspiciousDay(_db);
+        int failedLoginsCount = ThreatAnalyticsCalculator.CountFailedLogins(_db);
+        var (peakDay, peakDayCount) = ThreatAnalyticsCalculator.FindHighestSuspiciousDay(_db);
 
         return Ok(new
         {
@@ -153,59 +153,23 @@ public class ThreatsController : ControllerBase
 
         var allUsers = _userRepository.GetAll();
         var highestUser = allUsers.OrderByDescending(u => u.ThreatScore).FirstOrDefault();
-        var (peakDay, peakDayCount) = FindHighestSuspiciousDay(_db);
-        int failedLoginsCount = CountFailedLogins(_db);
-        int lockedAccountsCount = allUsers.Count(u => u.Status == AccountStatus.Locked);
+        var (peakDay, peakDayCount) = ThreatAnalyticsCalculator.FindHighestSuspiciousDay(_db);
 
-        var sb = new StringBuilder();
-        sb.AppendLine("Metric,Details,Value");
-        sb.AppendLine($"FailedLogins,\"Total failed authentication attempts\",{failedLoginsCount}");
-        sb.AppendLine($"LockedAccounts,\"Accounts currently in Locked status\",{lockedAccountsCount}");
-        sb.AppendLine($"HighestThreatUser,\"{EscapeCsv(highestUser?.Email ?? "N/A")} ({EscapeCsv(highestUser?.FullName ?? "None")})\",{highestUser?.ThreatScore ?? 0}");
-        sb.AppendLine($"PeakSuspiciousDay,\"{EscapeCsv(peakDay)}\",{peakDayCount}");
+        var summary = new SecurityAnalyticsSummary
+        {
+            FailedLoginsCount = ThreatAnalyticsCalculator.CountFailedLogins(_db),
+            LockedAccountsCount = allUsers.Count(u => u.Status == AccountStatus.Locked),
+            HighestThreatUserId = highestUser?.UserId ?? 0,
+            HighestThreatUserName = highestUser?.FullName ?? "None",
+            HighestThreatUserEmail = highestUser?.Email ?? "N/A",
+            HighestThreatScore = highestUser?.ThreatScore ?? 0,
+            HighestThreatStatus = highestUser?.Status.ToString() ?? "N/A",
+            HighestSuspiciousDay = peakDay,
+            HighestSuspiciousDayCount = peakDayCount
+        };
 
-        string csv = sb.ToString();
+        string csv = ThreatAnalyticsCalculator.BuildAnalyticsCsv(summary);
         _auditLogger.Log(user.UserId, "THREAT_ANALYTICS_EXPORTED", "fortress_security_analytics.csv", AuditResult.Allowed);
-        return File(Encoding.UTF8.GetBytes(csv), "text/csv", "fortress_security_analytics.csv");
+        return File(System.Text.Encoding.UTF8.GetBytes(csv), "text/csv", "fortress_security_analytics.csv");
     }
-
-    private static int CountFailedLogins(DatabaseConnection? db)
-    {
-        if (db == null) return 0;
-        try
-        {
-            using var conn = db.CreateAndOpenConnection();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT COUNT(*) FROM dbo.LoginAttempts WHERE Success = 0;";
-            return Convert.ToInt32(cmd.ExecuteScalar() ?? 0);
-        }
-        catch { return 0; }
-    }
-
-    private static (string ActivityDate, int EventCount) FindHighestSuspiciousDay(DatabaseConnection? db)
-    {
-        if (db == null) return ("N/A", 0);
-        try
-        {
-            using var conn = db.CreateAndOpenConnection();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = @"
-                SELECT TOP 1
-                    CONVERT(VARCHAR(10), CreatedAt, 23) AS ActivityDate,
-                    COUNT(*) AS EventCount
-                FROM dbo.ThreatEvents
-                GROUP BY CONVERT(VARCHAR(10), CreatedAt, 23)
-                ORDER BY EventCount DESC, ActivityDate DESC;";
-            using var reader = cmd.ExecuteReader();
-            if (reader.Read())
-            {
-                string day = reader.IsDBNull(0) ? "N/A" : reader.GetString(0);
-                return (day, reader.GetInt32(1));
-            }
-        }
-        catch { return ("N/A", 0); }
-        return ("N/A", 0);
-    }
-
-    private static string EscapeCsv(string? value) => (value ?? string.Empty).Replace("\"", "\"\"");
 }

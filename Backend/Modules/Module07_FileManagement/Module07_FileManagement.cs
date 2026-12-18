@@ -2,6 +2,8 @@ using System.Data;
 using Fortress.Modules.Module01_UserRoleManagement;
 using Fortress.Modules.Module05_AccessControl;
 using Fortress.Modules.Module06_VaultManagement;
+using Fortress.Modules.Module08_FileVersioning;
+using Fortress.Modules.Module11_ThreatDetection;
 using Fortress.Shared.Api;
 using Fortress.Shared.Constants;
 using Fortress.Shared.Contracts;
@@ -314,7 +316,7 @@ public class FileService : IFileService
             throw new FileValidationException($"New version extension '{extension}' must match '{existing.Extension}'.", safeName);
 
         var versions = _fileRepository.GetVersions(fileId);
-        int nextVersion = GetNextVersionNumber(versions);
+        int nextVersion = FileVersioningHelper.GetNextVersionNumber(versions);
 
         var (storedFileName, relativeStoredPath, fullStoredPath, writtenBytes, fileHash) =
             WriteAndVerifyBlob(existing.VaultId, extension, safeName, contentStream);
@@ -385,7 +387,7 @@ public class FileService : IFileService
         byte[] expectedHash = file.FileHash;
         if (versionNumber.HasValue)
         {
-            FileVersion? matchedVersion = FindVersionByNumber(
+            FileVersion? matchedVersion = FileVersioningHelper.FindVersionByNumber(
                 _fileRepository.GetVersions(fileId),
                 versionNumber.Value);
 
@@ -411,8 +413,7 @@ public class FileService : IFileService
         // Verify SHA-256 integrity before streaming bytes back.
         using (var verifyStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            byte[] currentHash = CryptoHelper.ComputeSha256(verifyStream);
-            if (!CryptoHelper.ConstantTimeEquals(currentHash, expectedHash))
+            if (!FileVersioningHelper.VerifyChecksumMatches(verifyStream, expectedHash))
             {
                 _auditLogger.Log(user.UserId, "FILE_INTEGRITY_TAMPERED", file.FileName, AuditResult.Denied);
                 throw new FortressException("File integrity violation: The stored document has been modified on disk.");
@@ -423,7 +424,7 @@ public class FileService : IFileService
         _auditLogger.Log(user.UserId, "FILE_DOWNLOAD", label, AuditResult.Allowed);
 
         // Trigger EXCESS_DOWNLOAD if user downloaded more than 5 files in the last 2 minutes
-        if (_db != null && HasExcessDownloads(user.UserId))
+        if (_db != null && ThreatDetector.HasExcessDownloads(_db, user.UserId))
         {
             _threatEngine.RecordEvent(user.UserId, "EXCESS_DOWNLOAD", "More than 5 file downloads within 2 minutes");
         }
@@ -460,7 +461,7 @@ public class FileService : IFileService
         byte[] expectedHash = file.FileHash;
         if (versionNumber.HasValue)
         {
-            FileVersion? matchedVersion = FindVersionByNumber(
+            FileVersion? matchedVersion = FileVersioningHelper.FindVersionByNumber(
                 _fileRepository.GetVersions(fileId),
                 versionNumber.Value);
 
@@ -613,53 +614,6 @@ public class FileService : IFileService
         {
             TryDeleteFile(fullStoredPath);
             throw;
-        }
-    }
-
-    private static int GetNextVersionNumber(IReadOnlyList<FileVersion> versions)
-    {
-        int maxVersion = 0;
-        foreach (FileVersion ver in versions)
-        {
-            if (ver.VersionNumber > maxVersion)
-                maxVersion = ver.VersionNumber;
-        }
-        return maxVersion + 1;
-    }
-
-    private static FileVersion? FindVersionByNumber(IReadOnlyList<FileVersion> versions, int versionNumber)
-    {
-        foreach (FileVersion ver in versions)
-        {
-            if (ver.VersionNumber == versionNumber)
-                return ver;
-        }
-        return null;
-    }
-
-    private bool HasExcessDownloads(int userId, int threshold = 5, int windowMinutes = 2)
-    {
-        if (_db == null)
-            return false;
-
-        try
-        {
-            using var conn = _db.CreateAndOpenConnection();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = @"
-                SELECT COUNT(*)
-                FROM dbo.AuditLog
-                WHERE UserId = @UserId
-                  AND Action = 'FILE_DOWNLOAD'
-                  AND Timestamp >= DATEADD(MINUTE, -@WindowMinutes, SYSUTCDATETIME());";
-            cmd.Parameters.AddWithValue("@UserId", userId);
-            cmd.Parameters.AddWithValue("@WindowMinutes", windowMinutes);
-            int recentCount = Convert.ToInt32(cmd.ExecuteScalar() ?? 0);
-            return recentCount > threshold;
-        }
-        catch
-        {
-            return false;
         }
     }
 

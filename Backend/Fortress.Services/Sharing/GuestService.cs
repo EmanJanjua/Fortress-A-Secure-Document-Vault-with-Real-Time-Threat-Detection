@@ -5,7 +5,8 @@ using Fortress.Shared.Contracts;
 using Fortress.Shared.Database;
 using Fortress.Shared.Models;
 using Fortress.Modules.Module01_UserRoleManagement;
-using Fortress.Shared.Constants;
+using Fortress.Modules.Module02_Authentication;
+using Fortress.Modules.Module04_PasswordReset;
 using Fortress.Shared.Enums;
 using Fortress.Shared.Exceptions;
 using Fortress.Shared.Utilities;
@@ -146,10 +147,7 @@ public class GuestService
         string password,
         string? deviceName = null)
     {
-        if (string.IsNullOrWhiteSpace(fullName))
-            throw new ArgumentException("Full name is required.", nameof(fullName));
-        if (string.IsNullOrWhiteSpace(password) || password.Length < SecurityDefaults.MinimumPasswordLength)
-            throw new ArgumentException($"Password must be at least {SecurityDefaults.MinimumPasswordLength} characters long.", nameof(password));
+        AuthenticationWorkflow.ValidateRegistrationInputs(fullName, "guest@fortress.local", password);
 
         var (link, file) = _shareService.ResolveSharedFile(rawToken, consumeView: false);
         var pending = _invitationRepository.GetPendingByLinkId(link.LinkId)
@@ -161,11 +159,10 @@ public class GuestService
         User guestUser;
         if (existingUser == null)
         {
-            byte[] salt = CryptoHelper.GenerateSalt(32);
-            byte[] hash = CryptoHelper.HashPassword(password, salt);
+            var credentials = PasswordResetHelper.CreateSaltedCredentials(password);
             guestUser = UserFactory.CreateUser(
                 (int)UserRole.Guest, 0, fullName.Trim(), pending.GuestEmail.Trim(), normalized,
-                hash, salt, AccountStatus.Active, 0, false, link.ExpiresAt, DateTime.UtcNow, null, DateTime.UtcNow);
+                credentials.PasswordHash, credentials.Salt, AccountStatus.Active, 0, false, link.ExpiresAt, DateTime.UtcNow, null, DateTime.UtcNow);
             guestUser.UserId = _userRepository.Insert(guestUser);
         }
         else

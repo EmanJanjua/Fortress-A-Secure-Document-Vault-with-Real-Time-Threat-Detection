@@ -30,7 +30,7 @@ document.addEventListener("DOMContentLoaded", () => {
     activeMenuKey: "dashboard",
     allowedRoles: expectedRoleId ? [expectedRoleId] : null,
     onReady: async user => {
-      const data = await api.getDashboard();
+      const data = await api.getDashboard(expectedRoleId || null);
       renderDashboardByRole(user, data);
     }
   });
@@ -71,8 +71,14 @@ function renderDashboardByRole(user, data) {
 function renderSuperUser(data) {
   const s = data.stats;
   return `
+    ${s.pendingApprovalsCount > 0 ? `
+      <div class="alert alert-warn" style="margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; gap:12px;">
+        <span><strong>Pending Registrations:</strong> ${s.pendingApprovalsCount} verified account(s) waiting for role assignment and approval.</span>
+        <button type="button" class="btn btn-primary btn-sm" data-nav="pages/users/user-list.html">Review Requests</button>
+      </div>
+    ` : ""}
     <div class="grid-4" style="margin-bottom:18px;">
-      <div class="kpi-card"><span class="kpi-label">Total Users</span><span class="kpi-value">${s.totalUsers}</span><span class="kpi-meta">${s.lockedUsers} locked account(s)</span></div>
+      <div class="kpi-card"><span class="kpi-label">Total Users</span><span class="kpi-value">${s.totalUsers}</span><span class="kpi-meta">${s.lockedUsers} locked &bull; ${s.pendingApprovalsCount || 0} pending approval</span></div>
       <div class="kpi-card"><span class="kpi-label">Active Vaults</span><span class="kpi-value">${s.totalVaultsCount}</span><span class="kpi-meta">${s.totalFilesCount} active documents</span></div>
       <div class="kpi-card"><span class="kpi-label">Threat Events</span><span class="kpi-value">${s.threatEvents24h}</span><span class="kpi-meta">Auto-lock at 70 pts</span></div>
       <div class="kpi-card"><span class="kpi-label">Audit Chain Entries</span><span class="kpi-value">${s.auditEntriesCount}</span><span class="kpi-meta">SHA-256 append-only</span></div>

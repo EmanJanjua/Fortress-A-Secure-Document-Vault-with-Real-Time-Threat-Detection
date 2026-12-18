@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using Fortress.Core.Interfaces;
 using Fortress.Core.Models.Domain;
+using Fortress.Modules.Module03_OTPVerification;
+using Fortress.Modules.Module17_SystemConfiguration;
 using Fortress.Services.Email;
 using Fortress.Shared.Contracts;
 using Fortress.Shared.Enums;
@@ -41,11 +43,22 @@ public class OtpService : IOtpService
         _allowAnyCodeInDev = allowAnyCodeInDev;
     }
 
-    public async Task<string> GenerateAndSendOtpAsync(IUserPrincipal user, OtpPurpose purpose, string? destinationEmail = null)
+    public Task<string> GenerateAndSendOtpAsync(IUserPrincipal user, OtpPurpose purpose, string? destinationEmail = null)
     {
         if (user == null) throw new ArgumentNullException(nameof(user));
+        OtpVerificationRules.EnsureUserEligibleForOtp(user, purpose);
+        return GenerateAndSendCoreAsync(user, purpose, destinationEmail);
+    }
 
-        EnsureUserEligibleForOtp(user, purpose);
+    public Task<string> GenerateAndSendApprovedSetupRecoveryOtpAsync(IUserPrincipal user)
+    {
+        if (user == null) throw new ArgumentNullException(nameof(user));
+        OtpVerificationRules.EnsureUserEligibleForApprovedSetupRecovery(user);
+        return GenerateAndSendCoreAsync(user, OtpPurpose.REGISTER, null);
+    }
+
+    private async Task<string> GenerateAndSendCoreAsync(IUserPrincipal user, OtpPurpose purpose, string? destinationEmail)
+    {
 
         string targetEmail = EmailSecurityHelper.ValidateAndNormalizeEmail(
             !string.IsNullOrWhiteSpace(destinationEmail) ? destinationEmail : user.Email,
@@ -62,24 +75,22 @@ public class OtpService : IOtpService
             var activeOtp = _otpRepository.GetActiveOtp(user.UserId, purpose.ToString());
             int recentCount = _otpRepository.GetRecentResendCount(user.UserId, purpose.ToString(), TimeSpan.FromHours(1));
 
-            if (!_allowAnyCodeInDev && !CanSendAgain(activeOtp?.LastSentAt, recentCount, cooldownSeconds))
+            if (!_allowAnyCodeInDev && !OtpVerificationRules.CanSendAgain(activeOtp?.LastSentAt, recentCount, cooldownSeconds, MaxResendsPerHour))
             {
                 _auditLogger?.Log(user.UserId, "OTP_RESEND_RATE_LIMITED", $"Purpose:{purpose}", AuditResult.Denied);
                 throw new FortressException($"OTP resend cooldown active or hourly limit ({MaxResendsPerHour}/hour) exceeded. Please wait.");
             }
 
-            string rawOtp = CryptoHelper.GenerateSecureOtp();
-            byte[] otpSalt = CryptoHelper.GenerateSalt(32);
-            byte[] codeHash = CryptoHelper.HashOtp(rawOtp, otpSalt);
-            int validExpiry = expiryMinutes > 0 ? expiryMinutes : DefaultOtpExpiryMinutes;
+            var generated = OtpVerificationRules.CreateOtp(expiryMinutes);
+            string rawOtp = generated.RawCode;
 
             var otpRecord = new OtpCode
             {
                 UserId = user.UserId,
-                CodeHash = codeHash,
-                Salt = otpSalt,
+                CodeHash = generated.CodeHash,
+                Salt = generated.Salt,
                 Purpose = purpose,
-                ExpiresAt = DateTime.UtcNow.AddMinutes(validExpiry),
+                ExpiresAt = generated.ExpiresAtUtc,
                 Attempts = 0,
                 ResendCount = Math.Clamp(recentCount, 0, 3),
                 LastSentAt = DateTime.UtcNow,
@@ -140,7 +151,9 @@ public class OtpService : IOtpService
             }
             else
             {
+                _otpRepository.MarkOtpUsed(otpRecord.OtpId);
                 _auditLogger?.Log(user.UserId, "EMAIL_DELIVERY_FAILED", $"Purpose:{purpose}|{sendResult.ErrorMessage}", AuditResult.Denied);
+                throw new FortressException("Verification email could not be sent. Please try again later.");
             }
 
             return rawOtp;
@@ -182,7 +195,7 @@ public class OtpService : IOtpService
         if (activeOtp.Attempts >= maxAttempts)
             throw new OtpInvalidException("Maximum verification attempts exceeded. Code has been invalidated.");
 
-        if (VerifyCodeHash(rawOtpCode, activeOtp.Salt, activeOtp.CodeHash))
+        if (OtpVerificationRules.VerifyCodeHash(rawOtpCode, activeOtp.Salt, activeOtp.CodeHash))
         {
             if (!_otpRepository.TryMarkOtpUsed(activeOtp.OtpId, maxAttempts))
                 throw new OtpInvalidException("This OTP has already been used or expired.");
@@ -200,41 +213,12 @@ public class OtpService : IOtpService
         int cooldownSeconds = GetIntSetting("OTP_RESEND_COOLDOWN", DefaultResendCooldownSeconds);
         var activeOtp = _otpRepository.GetActiveOtp(userId, purpose.ToString());
         int recentCount = _otpRepository.GetRecentResendCount(userId, purpose.ToString(), TimeSpan.FromHours(1));
-        return CanSendAgain(activeOtp?.LastSentAt, recentCount, cooldownSeconds);
+        return OtpVerificationRules.CanSendAgain(activeOtp?.LastSentAt, recentCount, cooldownSeconds, MaxResendsPerHour);
     }
 
     private int GetIntSetting(string key, int fallback)
     {
         var setting = _settingRepository?.GetByKey(key);
-        return int.TryParse(setting?.SettingValue?.Trim(), out int parsed) && parsed > 0 ? parsed : fallback;
-    }
-
-    private static void EnsureUserEligibleForOtp(IUserPrincipal user, OtpPurpose purpose)
-    {
-        if (user.IsLocked() || user.Status == AccountStatus.Locked)
-            throw new AccountLockedException("Account is locked. OTP generation denied.", user.UserId, user.ThreatScore);
-        if (user.Status is AccountStatus.Frozen or AccountStatus.Disabled)
-            throw new AccessDeniedException($"Account is {user.Status}. OTP generation denied.");
-        if (user.IsExpired() || user.Status == AccountStatus.Expired)
-            throw new AccessDeniedException("Account has expired. OTP generation denied.");
-        if (purpose == OtpPurpose.REGISTER && user.Status != AccountStatus.PendingVerification)
-            throw new FortressException("Registration OTP is only available for pending accounts.");
-        if (purpose is OtpPurpose.LOGIN or OtpPurpose.SENSITIVE_ACTION && user.Status == AccountStatus.PendingVerification)
-            throw new FortressException("Account email verification is required before requesting this OTP.");
-    }
-
-    private static bool CanSendAgain(DateTime? lastSentAtUtc, int recentResendCount, int cooldownSeconds)
-    {
-        if (lastSentAtUtc.HasValue && (DateTime.UtcNow - lastSentAtUtc.Value).TotalSeconds < cooldownSeconds)
-            return false;
-        return recentResendCount < MaxResendsPerHour;
-    }
-
-    private static bool VerifyCodeHash(string rawOtpCode, byte[] storedSalt, byte[] storedHash)
-    {
-        if (string.IsNullOrWhiteSpace(rawOtpCode))
-            return false;
-        byte[] providedHash = CryptoHelper.HashOtp(rawOtpCode.Trim(), storedSalt);
-        return CryptoHelper.ConstantTimeEquals(providedHash, storedHash);
+        return SystemConfigurationPolicy.ParsePositiveInt(setting?.SettingValue, fallback);
     }
 }

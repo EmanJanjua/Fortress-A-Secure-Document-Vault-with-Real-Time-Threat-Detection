@@ -1,6 +1,7 @@
 using Fortress.Shared.Contracts;
 using Fortress.Shared.Models;
 using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Modules.Module10_GuestManagement;
 using Fortress.Core.Interfaces;
 using Fortress.Shared.Database;
 using Fortress.Services.Threat;
@@ -33,7 +34,7 @@ public class ThreatDecayHostedService : BackgroundService
                 var auditLogger = scope.ServiceProvider.GetRequiredService<IAuditLogger>();
 
                 // Mark overdue Guest accounts as Expired automatically
-                ExpireOverdueGuests(db);
+                GuestExpiryManager.ExpireOverdueGuests(db);
 
                 using var decay = new ThreatDecayService(db, auditLogger, autoStart: false);
                 int count = decay.DecayAllEligibleUsers(5, 60);
@@ -45,24 +46,5 @@ public class ThreatDecayHostedService : BackgroundService
                 _logger.LogWarning(ex, "ThreatDecayHostedService cycle skipped due to error.");
             }
         }
-    }
-
-    private static void ExpireOverdueGuests(DatabaseConnection db)
-    {
-        try
-        {
-            using var conn = db.CreateAndOpenConnection();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = @"
-                UPDATE dbo.Users
-                SET Status = 'Expired',
-                    UpdatedAt = SYSUTCDATETIME()
-                WHERE RoleId = 5
-                  AND Status = 'Active'
-                  AND ExpiryDate IS NOT NULL
-                  AND ExpiryDate <= SYSUTCDATETIME();";
-            cmd.ExecuteNonQuery();
-        }
-        catch { }
     }
 }

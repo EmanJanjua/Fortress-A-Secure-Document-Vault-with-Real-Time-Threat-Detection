@@ -100,7 +100,7 @@ async function renderFileExplorer(user) {
       <div class="page-toolbar">
         <div class="toolbar-filters">
           <select id="fe-vault-select" class="form-select" style="width:270px;">
-            ${vaults.map(v => `<option value="${v.vaultId}" ${v.vaultId===selectedVaultId?"selected":""}>${esc(v.name)}</option>`).join("")}
+            ${vaults.map(v => `<option value="${v.vaultId}" ${v.vaultId === selectedVaultId ? "selected" : ""}>${esc(v.name)}</option>`).join("")}
           </select>
           ${classificationBadge(vaultInfo.classification)}
           <input id="fe-search" class="form-control" style="width:220px;" placeholder="Filter filenames..." value="${esc(search)}" />
@@ -428,7 +428,7 @@ async function renderFileVersions(user) {
         <tbody>
           ${file.versions.map((v, idx) => `
             <tr>
-              <td><strong>v${v.versionNumber}</strong> ${idx===0 ? `<span class="badge badge-success">Latest</span>` : ""}</td>
+              <td><strong>v${v.versionNumber}</strong> ${idx === 0 ? `<span class="badge badge-success">Latest</span>` : ""}</td>
               <td>${formatBytes(v.sizeBytes)}</td>
               <td class="mono">${esc(v.fileHashHex)}</td>
               <td class="text-muted">${formatUtc(v.uploadedAt)}</td>

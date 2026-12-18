@@ -6,7 +6,10 @@ import {
   esc,
   statusBadge,
   formatUtc,
-  showToast
+  showToast,
+  openModal,
+  closeModal,
+  bindPasswordToggles
 } from "../ui.js";
 
 const page = document.body.dataset.settingsPage;
@@ -93,6 +96,7 @@ async function renderNotificationsPage() {
 async function renderSettingsPage(user) {
   const root = document.getElementById("settings-root");
   const isSuperUser = hasPermission(user, "USER_MANAGE");
+  const isSystemAccount = Boolean(user.isSystemAccount);
   let activeTab = "profile"; // profile | security | sessions | system
   let sessions = await api.getMySessions();
   let sysSettings = isSuperUser ? await api.getSettings() : [];
@@ -119,8 +123,14 @@ async function renderSettingsPage(user) {
             <button type="button" class="btn btn-primary btn-sm" id="st-save-name">Save</button>
           </div>
         </div>
+        ${isSystemAccount ? `
+          <div class="setting-row">
+            <div class="setting-info"><div class="setting-title">Protected System ID</div><div class="setting-desc">Unique non-email login identifier for Super User sign-in</div></div>
+            <span class="badge badge-info mono">${esc(user.systemId || "SYS-ADMIN-001")}</span>
+          </div>
+        ` : ""}
         <div class="setting-row">
-          <div class="setting-info"><div class="setting-title">Email Address</div><div class="setting-desc">Normalized unique login identifier</div></div>
+          <div class="setting-info"><div class="setting-title">${isSystemAccount ? "System Notification Address" : "Email Address"}</div><div class="setting-desc">${isSystemAccount ? "Internal identifier (Email OTP sign-in is disabled for System ID accounts)" : "Normalized unique login identifier"}</div></div>
           <span class="mono">${esc(user.email)}</span>
         </div>
         <div class="setting-row">
@@ -138,20 +148,44 @@ async function renderSettingsPage(user) {
     } else if (activeTab === "security") {
       paneHtml = `
         <h2 style="font-size:18px; font-weight:700; margin-bottom:14px;">Security Settings</h2>
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-title">Account Password</div>
-            <div class="setting-desc">Resetting your password requires email verification via a one-time code.</div>
+        ${isSystemAccount ? `
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-title">Super User Password</div>
+              <div class="setting-desc">Update your password directly using your current password (no Email OTP required).</div>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="st-su-change-pw">Change Password</button>
           </div>
-          <button type="button" class="btn btn-secondary" id="st-pw-reset">Reset Password (OTP)</button>
-        </div>
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-title">Two-Factor Authentication (Email OTP)</div>
-            <div class="setting-desc">6-digit email verification code required on Sign In, Registration, and sensitive vault actions.</div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-title">Authentication Method</div>
+              <div class="setting-desc">Protected System ID accounts authenticate via unique System ID + PBKDF2 password rather than Email OTP.</div>
+            </div>
+            <span class="badge badge-info">System ID + Password</span>
           </div>
-          <span class="badge badge-success">Always Enforced</span>
-        </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-title">Forgotten Password Recovery</div>
+              <div class="setting-desc">Public Email OTP reset is disabled for System ID accounts to prevent remote takeover. If locked out, recovery must be performed on the host/DBA server.</div>
+            </div>
+            <span class="badge badge-neutral">Host / DBA Only</span>
+          </div>
+        ` : `
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-title">Account Password</div>
+              <div class="setting-desc">Resetting your password requires email verification via a one-time code.</div>
+            </div>
+            <button type="button" class="btn btn-secondary" id="st-pw-reset">Reset Password (OTP)</button>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-title">Two-Factor Authentication (Email OTP)</div>
+              <div class="setting-desc">6-digit email verification code required on Sign In, Registration, and sensitive vault actions.</div>
+            </div>
+            <span class="badge badge-success">Always Enforced</span>
+          </div>
+        `}
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-title">Threat Score &amp; Lockout Policy</div>
@@ -226,6 +260,7 @@ async function renderSettingsPage(user) {
     });
 
     document.getElementById("st-pw-reset")?.addEventListener("click", () => navigateTo("pages/auth/password-reset.html"));
+    document.getElementById("st-su-change-pw")?.addEventListener("click", () => openSuperUserChangePasswordModal(user));
 
     root.querySelectorAll("[data-revoke-sess]").forEach(b => b.addEventListener("click", async () => {
       await api.revokeSession(b.dataset.revokeSess);
@@ -248,4 +283,77 @@ async function renderSettingsPage(user) {
   }
 
   draw();
+}
+
+function openSuperUserChangePasswordModal(user) {
+  openModal({
+    title: "Change Super User Password",
+    maxWidth: "460px",
+    bodyHtml: `
+      <form id="su-settings-pw-form" autocomplete="off" novalidate>
+        <div class="alert alert-info" style="margin-bottom:12px;">
+          <span>Updating password for protected System ID <strong class="mono">${esc(user.systemId || "SYS-ADMIN-001")}</strong>. No Email OTP required.</span>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="su-st-cur">Current Password</label>
+          <div class="input-with-action">
+            <input id="su-st-cur" type="password" autocomplete="current-password" class="form-control" placeholder="Enter current password" required />
+            <button type="button" class="input-eye-btn" data-toggle-password="su-st-cur" aria-label="Toggle current password visibility"></button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="su-st-new">New Password (&ge; 8 chars)</label>
+          <div class="input-with-action">
+            <input id="su-st-new" type="password" autocomplete="new-password" class="form-control" placeholder="Enter new strong password" required />
+            <button type="button" class="input-eye-btn" data-toggle-password="su-st-new" aria-label="Toggle new password visibility"></button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="su-st-confirm">Confirm New Password</label>
+          <div class="input-with-action">
+            <input id="su-st-confirm" type="password" autocomplete="new-password" class="form-control" placeholder="Re-enter new password" required />
+            <button type="button" class="input-eye-btn" data-toggle-password="su-st-confirm" aria-label="Toggle confirm password visibility"></button>
+          </div>
+        </div>
+      </form>
+    `,
+    footerHtml: `
+      <button type="button" class="btn-link-cancel" id="su-st-cancel">Cancel</button>
+      <button type="button" class="btn btn-primary" id="su-st-save">Update Password</button>
+    `,
+    onMount: backdrop => {
+      bindPasswordToggles(backdrop);
+      document.getElementById("su-st-cancel")?.addEventListener("click", closeModal);
+      document.getElementById("su-st-save")?.addEventListener("click", async () => {
+        const cur = document.getElementById("su-st-cur")?.value || "";
+        const next = document.getElementById("su-st-new")?.value || "";
+        const conf = document.getElementById("su-st-confirm")?.value || "";
+
+        if (!cur) {
+          showToast("Please enter your current password.", "warn");
+          return;
+        }
+        if (next.length < 8) {
+          showToast("New password must be at least 8 characters long.", "warn");
+          return;
+        }
+        if (next !== conf) {
+          showToast("New password and confirmation do not match.", "warn");
+          return;
+        }
+        if (cur === next) {
+          showToast("New password must differ from your current password.", "warn");
+          return;
+        }
+
+        try {
+          await api.changePassword(cur, next);
+          closeModal();
+          showToast("Super User password updated securely.", "success");
+        } catch (err) {
+          showToast(err.message, "danger");
+        }
+      });
+    }
+  });
 }

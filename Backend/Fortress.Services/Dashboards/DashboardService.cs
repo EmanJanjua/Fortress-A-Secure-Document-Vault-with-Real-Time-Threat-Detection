@@ -1,7 +1,9 @@
 using Fortress.Modules.Module06_VaultManagement;
+using Fortress.Modules.Module10_GuestManagement;
 using Fortress.Shared.Contracts;
 using Fortress.Shared.Models;
 using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Modules.Module02_Authentication;
 using Fortress.Shared.Enums;
 using Fortress.Core.Interfaces;
 using Fortress.Core.Models.Domain;
@@ -40,7 +42,7 @@ public class DashboardService
 
     public object GetOverviewForUser(User user)
     {
-        ExpireOverdueGuests();
+        GuestExpiryManager.ExpireOverdueGuests(_db);
         var allUsers = _userRepository.GetAll();
         var userPermissions = _userRepository.GetUserPermissions(user.UserId);
         bool isSecOrAudit = user.IsSystemAccount
@@ -82,6 +84,7 @@ public class DashboardService
                 user.UserId,
                 user.FullName,
                 user.Email,
+                user.SystemId,
                 user.RoleId,
                 roleName = ((UserRole)user.RoleId) switch
                 {
@@ -97,14 +100,17 @@ public class DashboardService
                 user.ExpiryDate,
                 user.ThreatScore,
                 user.IsSystemAccount,
+                user.MustChangePassword,
                 user.LastLoginAt,
                 permissions = userPermissions
             },
+            dashboardRoute = AuthenticationWorkflow.GetDashboardRouteForRole(user.RoleId),
             allowedMenus = user.GetAllowedMenus(),
             stats = new
             {
                 totalUsers = isSecOrAudit ? allUsers.Count : 0,
                 lockedUsers = isSecOrAudit ? allUsers.Count(u => u.Status == AccountStatus.Locked) : 0,
+                pendingApprovalsCount = user.IsSystemAccount ? allUsers.Count(u => u.Status == AccountStatus.PendingApproval) : 0,
                 accessibleVaultsCount = accessibleVaults.Count,
                 totalVaultsCount,
                 totalFilesCount,
@@ -151,25 +157,6 @@ public class DashboardService
             recentThreats,
             notifications
         };
-    }
-
-    private void ExpireOverdueGuests()
-    {
-        try
-        {
-            using var conn = _db.CreateAndOpenConnection();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = @"
-                UPDATE dbo.Users
-                SET Status = 'Expired',
-                    UpdatedAt = SYSUTCDATETIME()
-                WHERE RoleId = 5
-                  AND Status = 'Active'
-                  AND ExpiryDate IS NOT NULL
-                  AND ExpiryDate <= SYSUTCDATETIME();";
-            cmd.ExecuteNonQuery();
-        }
-        catch { }
     }
 
     private int CountAccessibleFiles(IReadOnlyList<Vault> accessibleVaults)

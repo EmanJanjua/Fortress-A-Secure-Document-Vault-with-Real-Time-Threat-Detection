@@ -27,7 +27,15 @@ BEGIN
         LockoutReason       NVARCHAR(255)     NULL,
         LockedAt            DATETIME2         NULL,
         IsSystemAccount     BIT               NOT NULL DEFAULT 0,
-        CreatedAt           DATETIME2         NOT NULL DEFAULT SYSUTCDATETIME(),
+        SystemId            NVARCHAR(64)      NULL,
+        MustChangePassword  BIT               NOT NULL DEFAULT 0,
+        ApprovedBy            INT               NULL,
+        ApprovedAt            DATETIME2         NULL,
+        RejectedReason        NVARCHAR(255)     NULL,
+        SetupTokenHash        VARBINARY(32)     NULL,
+        SetupTokenExpiresAt   DATETIME2         NULL,
+        TempPasswordExpiresAt DATETIME2         NULL,
+        CreatedAt             DATETIME2         NOT NULL DEFAULT SYSUTCDATETIME(),
         UpdatedAt           DATETIME2         NULL,
         LastLoginAt         DATETIME2         NULL,
         CONSTRAINT PK_Users                 PRIMARY KEY CLUSTERED (UserId),
@@ -37,6 +45,9 @@ BEGIN
     PRINT 'Table dbo.Users created.';
 END
 GO
+
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
 
 IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = 'FK_Users_Roles')
     ALTER TABLE dbo.Users ADD CONSTRAINT FK_Users_Roles
@@ -48,7 +59,28 @@ IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_Users_Threat
 
 IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_Users_Status')
     ALTER TABLE dbo.Users ADD CONSTRAINT CK_Users_Status
-    CHECK (Status IN ('PendingVerification', 'Active', 'Locked', 'Frozen', 'Expired', 'Disabled'));
+    CHECK (Status IN ('PendingVerification', 'PendingApproval', 'ApprovedPendingPassword', 'Rejected', 'Active', 'Locked', 'Frozen', 'Expired', 'Disabled'));
+
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_Users_ActiveRequiresPassword')
+    ALTER TABLE dbo.Users ADD CONSTRAINT CK_Users_ActiveRequiresPassword
+    CHECK (
+        Status IN ('PendingVerification', 'PendingApproval', 'ApprovedPendingPassword', 'Rejected', 'Disabled')
+        OR (DATALENGTH(PasswordHash) = 64 AND DATALENGTH(Salt) = 32)
+    );
+
+IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = 'FK_Users_ApprovedBy')
+    ALTER TABLE dbo.Users ADD CONSTRAINT FK_Users_ApprovedBy
+    FOREIGN KEY (ApprovedBy) REFERENCES dbo.Users(UserId);
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_Users_SystemId' AND object_id = OBJECT_ID('dbo.Users'))
+    CREATE UNIQUE NONCLUSTERED INDEX UX_Users_SystemId
+    ON dbo.Users(SystemId)
+    WHERE SystemId IS NOT NULL;
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_Users_SingleSystemAccount' AND object_id = OBJECT_ID('dbo.Users'))
+    CREATE UNIQUE NONCLUSTERED INDEX UX_Users_SingleSystemAccount
+    ON dbo.Users(IsSystemAccount)
+    WHERE IsSystemAccount = 1;
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Users_EmailNormalized' AND object_id = OBJECT_ID('dbo.Users'))
     CREATE NONCLUSTERED INDEX IX_Users_EmailNormalized

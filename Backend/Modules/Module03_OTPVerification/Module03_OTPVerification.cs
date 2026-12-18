@@ -57,8 +57,26 @@ public static class OtpVerificationRules
         if (purpose == OtpPurpose.REGISTER && user.Status != AccountStatus.PendingVerification)
             throw new FortressException("Registration OTP is only available for pending accounts.");
 
-        if (purpose is OtpPurpose.LOGIN or OtpPurpose.SENSITIVE_ACTION && user.Status == AccountStatus.PendingVerification)
+        if (purpose != OtpPurpose.REGISTER && user.Status == AccountStatus.PendingVerification)
             throw new FortressException("Account email verification is required before requesting this OTP.");
+
+        if (purpose != OtpPurpose.REGISTER && user.Status != AccountStatus.Active)
+            throw new AccessDeniedException($"Account status is {user.Status}. Complete registration and approval before requesting this OTP.");
+    }
+
+    public static void EnsureUserEligibleForApprovedSetupRecovery(IUserPrincipal user)
+    {
+        if (user == null)
+            throw new ArgumentNullException(nameof(user));
+
+        if (user.IsLocked() || user.Status == AccountStatus.Locked)
+            throw new AccountLockedException("Account is locked. Setup verification denied.", user.UserId, user.ThreatScore);
+
+        if (user.IsExpired() || user.Status == AccountStatus.Expired)
+            throw new AccessDeniedException("Account has expired. Setup verification denied.");
+
+        if (user.Status != AccountStatus.ApprovedPendingPassword)
+            throw new FortressException("Email recovery verification is only available for approved accounts awaiting password setup.");
     }
 
     public static bool CanSendAgain(DateTime? lastSentAtUtc, int recentResendCount, int cooldownSeconds, int maxResendsPerHour)

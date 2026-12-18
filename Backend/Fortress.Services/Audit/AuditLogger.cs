@@ -2,10 +2,13 @@ using Fortress.Shared.Contracts;
 using Fortress.Shared.Database;
 using Fortress.Shared.Models;
 using Fortress.Modules.Module01_UserRoleManagement;
+using Fortress.Modules.Module14_AuditHashChain;
 using Fortress.Shared.Enums;
 using Fortress.Shared.Utilities;
 using Fortress.Core.Interfaces;
 using Fortress.Core.Models.Domain;
+using Microsoft.Data.SqlClient;
+using System.Data;
 using System.Text;
 
 namespace Fortress.Services.Audit;
@@ -14,18 +17,14 @@ namespace Fortress.Services.Audit;
 /// Tamper-Evident Cryptographic Hash Chain Audit Logger.
 /// Mathematically links each entry to its predecessor using SHA-256 canonical hashing.
 /// </summary>
-public class AuditLogger : IAuditLogger, IAuditVerifier
+public class AuditLogger : IAuditLogger, IAuditVerifier, ITransactionalAuditLogger
 {
     private readonly IAuditRepository _auditRepository;
-
-    private const int MaxActionLength = 100;
-    private const int MaxResourceLength = 250;
-    private const int MaxIpOrDeviceLength = 150;
 
     // Static lock synchronizes all scoped AuditLogger instances & background workers inside the API process.
     private static readonly object ChainLock = new();
 
-    private static readonly byte[] GenesisPrevHash = new byte[32];
+    private static readonly byte[] GenesisPrevHash = AuditHashChainCalculator.GenesisPrevHash;
 
     public AuditLogger(IAuditRepository auditRepository)
     {
@@ -35,9 +34,9 @@ public class AuditLogger : IAuditLogger, IAuditVerifier
     public void Log(int? userId, string action, string? resource, AuditResult result, string? ipOrDevice = null, bool isOverride = false)
     {
         // Normalize and bound fields to SQL column sizes BEFORE hashing so stored values match recalculated hashes.
-        string safeAction = NormalizeField(action, MaxActionLength, "UNKNOWN_ACTION")!;
-        string? safeResource = NormalizeField(resource, MaxResourceLength);
-        string? safeIp = NormalizeField(ipOrDevice, MaxIpOrDeviceLength);
+        string safeAction = AuditHashChainCalculator.NormalizeField(action, AuditHashChainCalculator.MaxActionLength, "UNKNOWN_ACTION")!;
+        string? safeResource = AuditHashChainCalculator.NormalizeField(resource, AuditHashChainCalculator.MaxResourceLength);
+        string? safeIp = AuditHashChainCalculator.NormalizeField(ipOrDevice, AuditHashChainCalculator.MaxIpOrDeviceLength);
 
         lock (ChainLock)
         {
@@ -51,6 +50,63 @@ public class AuditLogger : IAuditLogger, IAuditVerifier
             byte[] prevHash = latest != null && latest.EntryHash.Length == 32 ? latest.EntryHash : GenesisPrevHash;
             AuditEntry entry = BuildEntry(prevHash, userId, safeAction, safeResource, result, safeIp, isOverride);
             _auditRepository.InsertAuditLog(entry);
+        }
+    }
+
+    public void AppendEntriesOnTransaction(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        IReadOnlyList<(int? UserId, string Action, string? Resource, AuditResult Result, string? IpOrDevice, bool IsOverride)> entries)
+    {
+        if (connection == null) throw new ArgumentNullException(nameof(connection));
+        if (transaction == null) throw new ArgumentNullException(nameof(transaction));
+        if (entries == null || entries.Count == 0) return;
+
+        lock (ChainLock)
+        {
+            byte[] prevHash = GenesisPrevHash;
+            const string latestSql = "SELECT TOP 1 EntryHash FROM dbo.AuditLog WITH (UPDLOCK, HOLDLOCK) ORDER BY LogId DESC;";
+            using (var latestCmd = new SqlCommand(latestSql, connection, transaction) { CommandTimeout = 60 })
+            {
+                object? latestObj = latestCmd.ExecuteScalar();
+                if (latestObj is byte[] bytes && bytes.Length == 32)
+                {
+                    prevHash = bytes;
+                }
+            }
+
+            const string insertSql = @"
+                INSERT INTO dbo.AuditLog
+                (
+                    Timestamp, UserId, Action, Resource, Result, IpOrDevice, IsOverride, PrevHash, EntryHash
+                )
+                VALUES
+                (
+                    @Timestamp, @UserId, @Action, @Resource, @Result, @IpOrDevice, @IsOverride, @PrevHash, @EntryHash
+                );";
+
+            foreach (var item in entries)
+            {
+                string safeAction = AuditHashChainCalculator.NormalizeField(item.Action, AuditHashChainCalculator.MaxActionLength, "UNKNOWN_ACTION")!;
+                string? safeResource = AuditHashChainCalculator.NormalizeField(item.Resource, AuditHashChainCalculator.MaxResourceLength);
+                string? safeIp = AuditHashChainCalculator.NormalizeField(item.IpOrDevice, AuditHashChainCalculator.MaxIpOrDeviceLength);
+
+                AuditEntry built = BuildEntry(prevHash, item.UserId, safeAction, safeResource, item.Result, safeIp, item.IsOverride);
+
+                using var cmd = new SqlCommand(insertSql, connection, transaction) { CommandTimeout = 60 };
+                cmd.Parameters.Add(new SqlParameter("@Timestamp", SqlDbType.DateTime2) { Value = built.Timestamp });
+                cmd.Parameters.Add(new SqlParameter("@UserId", SqlDbType.Int) { Value = (object?)built.UserId ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@Action", SqlDbType.NVarChar, 100) { Value = built.Action });
+                cmd.Parameters.Add(new SqlParameter("@Resource", SqlDbType.NVarChar, 250) { Value = (object?)built.Resource ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@Result", SqlDbType.NVarChar, 20) { Value = built.Result.ToString() });
+                cmd.Parameters.Add(new SqlParameter("@IpOrDevice", SqlDbType.NVarChar, 150) { Value = (object?)built.IpOrDevice ?? DBNull.Value });
+                cmd.Parameters.Add(new SqlParameter("@IsOverride", SqlDbType.Bit) { Value = built.IsOverride });
+                cmd.Parameters.Add(new SqlParameter("@PrevHash", SqlDbType.VarBinary, 32) { Value = built.PrevHash! });
+                cmd.Parameters.Add(new SqlParameter("@EntryHash", SqlDbType.VarBinary, 32) { Value = built.EntryHash });
+                cmd.ExecuteNonQuery();
+
+                prevHash = built.EntryHash;
+            }
         }
     }
 
@@ -149,7 +205,7 @@ public class AuditLogger : IAuditLogger, IAuditVerifier
 
             byte[] actualPrevHash = current.PrevHash ?? GenesisPrevHash;
 
-            if (prevMissingOrWrongSize || !HashesMatch(actualPrevHash, expectedPrevHash))
+            if (prevMissingOrWrongSize || !AuditHashChainCalculator.HashesMatch(actualPrevHash, expectedPrevHash))
             {
                 rowBroken = true;
                 hasTamperEvidence = true;
@@ -176,7 +232,7 @@ public class AuditLogger : IAuditLogger, IAuditVerifier
                     current.IsOverride,
                     actualPrevHash);
 
-                if (!HashesMatch(recalculatedHash, current.EntryHash))
+                if (!AuditHashChainCalculator.HashesMatch(recalculatedHash, current.EntryHash))
                 {
                     rowBroken = true;
                     hasTamperEvidence = true;
@@ -240,45 +296,7 @@ public class AuditLogger : IAuditLogger, IAuditVerifier
         bool isOverride,
         byte[] prevHash)
     {
-        DateTime utc = timestamp.Kind == DateTimeKind.Utc
-            ? timestamp
-            : DateTime.SpecifyKind(timestamp, DateTimeKind.Utc);
-
-        string userPart = userId.HasValue ? userId.Value.ToString() : "NULL";
-        string overridePart = isOverride ? "1" : "0";
-        string prevHex = Convert.ToHexString(prevHash ?? GenesisPrevHash);
-        string safeAction = NormalizeField(action, MaxActionLength, "UNKNOWN_ACTION") ?? "UNKNOWN_ACTION";
-        string safeResource = NormalizeField(resource, MaxResourceLength) ?? string.Empty;
-        string safeIp = NormalizeField(ipOrDevice, MaxIpOrDeviceLength) ?? string.Empty;
-
-        string canonical = string.Join(
-            "|",
-            utc.ToString("o"),
-            userPart,
-            safeAction,
-            safeResource,
-            result.ToString(),
-            safeIp,
-            overridePart,
-            prevHex);
-
-        return CryptoHelper.ComputeSha256(canonical);
-    }
-
-    private static string? NormalizeField(string? value, int maxLength, string? fallback = null)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return fallback;
-
-        string trimmed = value.Trim();
-        return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
-    }
-
-    private static bool HashesMatch(byte[]? leftHash, byte[]? rightHash)
-    {
-        if (leftHash == null || rightHash == null || leftHash.Length != 32 || rightHash.Length != 32)
-            return false;
-
-        return CryptoHelper.ConstantTimeEquals(leftHash, rightHash);
+        return AuditHashChainCalculator.ComputeEntryHash(
+            timestamp, userId, action, resource, result, ipOrDevice, isOverride, prevHash);
     }
 }

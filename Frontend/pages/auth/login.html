@@ -30,8 +30,8 @@
         </nav>
 
         <div class="auth-card-header">
-          <h1 class="auth-card-title">Sign in</h1>
-          <p class="auth-card-subtitle">Enter your email and password to continue.</p>
+          <h1 class="auth-card-title">Regular User Sign In</h1>
+          <p class="auth-card-subtitle">Enter your approved email and password to continue.</p>
         </div>
 
         <div id="login-alert" class="alert alert-danger hidden" role="alert"></div>
@@ -57,11 +57,109 @@
 
           <div class="auth-actions-stack">
             <button type="submit" class="auth-btn-primary" id="login-submit-btn">Sign In</button>
+            <button type="button" class="auth-btn-secondary" id="toggle-complete-reg-btn">Complete Registration / Set Password</button>
+          </div>
+        </form>
+
+        <!-- Post-Approval Registration Completion Panel (reuses existing Sign In card) -->
+        <div id="complete-reg-panel" class="hidden">
+          <div class="auth-card-header" style="margin-bottom:10px;">
+            <h2 class="auth-card-title" style="font-size:18px;">Complete Registration</h2>
+            <p class="auth-card-subtitle">Check your approval status and set your permanent password.</p>
+          </div>
+
+          <div id="cr-alert" class="alert alert-danger hidden" role="alert"></div>
+          <div id="cr-status-banner" class="auth-info-box hidden" style="margin-bottom:14px;"></div>
+
+          <form id="cr-status-form" autocomplete="off" novalidate>
+            <div class="form-group">
+              <label class="form-label" for="cr-email">Registered Email</label>
+              <input id="cr-email" name="cr_email_lookup" type="email" class="form-control" autocomplete="email" placeholder="name@company.com" required />
+            </div>
+            <div class="auth-actions-stack">
+              <button type="submit" class="auth-btn-secondary" id="cr-check-btn">Check Approval Status</button>
+            </div>
+          </form>
+
+          <div id="cr-recovery-box" class="hidden" style="margin-top:12px;">
+            <div class="auth-actions-stack">
+              <button type="button" class="auth-btn-secondary" id="cr-reissue-btn">Send Email Verification Code to Resume Setup</button>
+            </div>
+            <form id="cr-otp-form" class="hidden" style="margin-top:12px;" autocomplete="off" novalidate>
+              <div class="form-group">
+                <label class="form-label" for="cr-otp-input">6-Digit Verification Code</label>
+                <input id="cr-otp-input" type="text" inputmode="numeric" maxlength="6" class="form-control mono otp-code-field" placeholder="000000" required />
+              </div>
+              <button type="submit" class="auth-btn-primary" id="cr-otp-verify-btn">Verify Email &amp; Continue</button>
+            </form>
+          </div>
+
+          <form id="cr-password-form" class="hidden" style="margin-top:12px;" autocomplete="off" novalidate>
+            <div class="form-group">
+              <label class="form-label" for="cr-new-pw">Set Permanent Password</label>
+              <div class="input-with-action">
+                <input id="cr-new-pw" name="cr_perm_pw" type="password" class="form-control" autocomplete="new-password" placeholder="Minimum 8 characters" required />
+                <button type="button" class="input-eye-btn" data-toggle-password="cr-new-pw" aria-label="Toggle password"></button>
+              </div>
+              <div class="pw-meter-wrap" aria-live="polite">
+                <div class="pw-meter-track">
+                  <div id="cr-pw-fill" class="pw-meter-fill"></div>
+                </div>
+                <div id="cr-pw-label" class="pw-meter-text">Minimum 8 characters.</div>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="cr-confirm-pw">Confirm Permanent Password</label>
+              <div class="input-with-action">
+                <input id="cr-confirm-pw" name="cr_perm_confirm" type="password" class="form-control" autocomplete="new-password" placeholder="Re-enter password" required />
+                <button type="button" class="input-eye-btn" data-toggle-password="cr-confirm-pw" aria-label="Toggle confirm password"></button>
+              </div>
+            </div>
+            <div class="auth-actions-stack">
+              <button type="submit" class="auth-btn-primary" id="cr-save-pw-btn">Activate Account &amp; Enter Dashboard</button>
+            </div>
+          </form>
+
+          <p class="auth-card-footer-note">
+            <button type="button" class="auth-inline-link" id="cr-back-signin-btn">Back to Regular Sign In</button>
+          </p>
+        </div>
+
+        <!-- Forced First-Login Rotation Panel for Admin-Created Temporary Passwords -->
+        <form id="login-rotate-form" class="hidden" autocomplete="off" novalidate>
+          <div class="alert alert-warn" style="margin-bottom:14px;">
+            <span><strong>Temporary Password Change Required:</strong> Set your own permanent password before accessing your dashboard.</span>
+          </div>
+          <div id="lr-alert" class="alert alert-danger hidden" role="alert"></div>
+          <div class="form-group">
+            <label class="form-label" for="lr-current">Current Temporary Password</label>
+            <div class="input-with-action">
+              <input id="lr-current" type="password" class="form-control" autocomplete="current-password" required />
+              <button type="button" class="input-eye-btn" data-toggle-password="lr-current" aria-label="Toggle current password"></button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="lr-new">New Permanent Password</label>
+            <div class="input-with-action">
+              <input id="lr-new" type="password" class="form-control" autocomplete="new-password" placeholder="Minimum 8 characters" required />
+              <button type="button" class="input-eye-btn" data-toggle-password="lr-new" aria-label="Toggle new password"></button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="lr-confirm">Confirm New Password</label>
+            <div class="input-with-action">
+              <input id="lr-confirm" type="password" class="form-control" autocomplete="new-password" placeholder="Re-enter password" required />
+              <button type="button" class="input-eye-btn" data-toggle-password="lr-confirm" aria-label="Toggle confirm password"></button>
+            </div>
+          </div>
+          <div class="auth-actions-stack">
+            <button type="submit" class="auth-btn-primary" id="lr-save-btn">Update Password &amp; Continue</button>
           </div>
         </form>
 
         <p class="auth-card-footer-note">
-          Don&apos;t have an account? <a href="./register.html">Sign up</a>
+          Don&apos;t have an account? <a href="./register.html">Sign up</a> &bull;
+          <a href="./superuser-login.html">Super User Login</a>
         </p>
       </div>
     </div>

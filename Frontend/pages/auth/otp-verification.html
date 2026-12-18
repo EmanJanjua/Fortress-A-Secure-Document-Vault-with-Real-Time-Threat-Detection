@@ -41,6 +41,19 @@
 
         <div id="otp-alert" class="alert alert-danger hidden" role="alert"></div>
 
+        <div id="otp-pending-approval-box" class="hidden">
+          <div class="alert alert-success" style="margin-bottom:14px;">
+            <div>
+              <strong>Email Verified!</strong><br />
+              <span>Your account is now in <strong>PendingApproval</strong> status. Once a Super User assigns your role and approves registration, return to complete setup and set your permanent password.</span>
+            </div>
+          </div>
+          <div class="auth-actions-stack">
+            <a href="./login.html?complete=1" class="auth-btn-primary">Check Approval &amp; Set Password</a>
+            <a href="../../index.html" class="auth-btn-secondary">Return to Welcome Screen</a>
+          </div>
+        </div>
+
         <form id="otp-form" novalidate>
           <div class="form-group">
             <label class="form-label" for="otp-code-input">6-Digit Code</label>

@@ -92,12 +92,13 @@ public class EmailAndOtpSecurityTests
         var expired = new Guest { UserId = 6, FullName = "G", Email = "g@company.com", Status = AccountStatus.Active, ExpiryDate = DateTime.UtcNow.AddMinutes(-1) };
         await Assert.ThrowsAsync<AccessDeniedException>(() => svc.GenerateAndSendOtpAsync(expired, OtpPurpose.LOGIN));
 
-        // Email failure marks EmailNotifications as Failed without exposing OTP
+        // Email failure marks EmailNotifications as Failed, invalidates the undelivered OTP, and throws FortressException
         sender.NextResult = new EmailSendResult(false, null, "Provider error");
         var pendingUser = new Member { UserId = 7, FullName = "P", Email = "p@company.com", Status = AccountStatus.PendingVerification };
-        await svc.GenerateAndSendOtpAsync(pendingUser, OtpPurpose.REGISTER);
+        await Assert.ThrowsAsync<FortressException>(() => svc.GenerateAndSendOtpAsync(pendingUser, OtpPurpose.REGISTER));
         Assert.Equal("Failed", notifRepo.Items.Last().Status);
         Assert.Equal("Provider error", notifRepo.Items.Last().ErrorMessage);
+        Assert.True(otpRepo.Records.Last().IsUsed);
     }
 
     [Fact]

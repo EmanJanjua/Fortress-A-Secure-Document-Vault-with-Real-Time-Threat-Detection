@@ -42,6 +42,7 @@ async function liveRequest(path, { method = "GET", body = null, headers = {}, is
   const res = await fetch(`${baseUrl}${path}`, {
     method,
     headers: reqHeaders,
+    credentials: "include",
     body: isFormData ? body : (body !== null ? JSON.stringify(body) : null)
   });
 
@@ -72,6 +73,41 @@ export const api = {
   setApiMode,
 
   // Auth, OTP & Password Reset
+  async getBootstrapStatus() {
+    return liveRequest("/auth/bootstrap-status");
+  },
+  async bootstrapSuperUser({ fullName, systemId, password, notificationEmail = null }) {
+    return liveRequest("/auth/bootstrap-superuser", {
+      method: "POST",
+      body: { fullName, systemId, password, notificationEmail }
+    });
+  },
+  async superUserLogin(systemId, password, deviceName = "DesktopBrowser") {
+    const res = await liveRequest("/auth/superuser-login", {
+      method: "POST",
+      body: { systemId, password, deviceName }
+    });
+    setActiveSession(res.sessionToken, res.user.userId, res.user);
+    return {
+      sessionToken: res.sessionToken,
+      expiresAt: res.expiresAt,
+      mustChangePassword: Boolean(res.mustChangePassword),
+      dashboardRoute: res.dashboardRoute,
+      user: getCurrentUser()
+    };
+  },
+  async changeInitialPassword(currentPassword, newPassword) {
+    const res = await liveRequest("/auth/change-initial-password", {
+      method: "POST",
+      body: { currentPassword, newPassword }
+    });
+    const token = getSessionToken();
+    if (token && res.user?.userId) setActiveSession(token, res.user.userId, res.user);
+    return res;
+  },
+  async getMe() {
+    return liveRequest("/auth/me");
+  },
   async login(email, password, deviceName = "DesktopBrowser") {
     return liveRequest("/auth/login", { method: "POST", body: { email, password, deviceName } });
   },
@@ -81,10 +117,57 @@ export const api = {
       body: { userId: Number(userId), otpCode, purpose: "LOGIN", deviceName }
     });
     setActiveSession(res.sessionToken, res.user.userId, res.user);
-    return { sessionToken: res.sessionToken, expiresAt: res.expiresAt, user: getCurrentUser() };
+    return {
+      sessionToken: res.sessionToken,
+      expiresAt: res.expiresAt,
+      mustChangePassword: Boolean(res.mustChangePassword),
+      dashboardRoute: res.dashboardRoute,
+      user: getCurrentUser()
+    };
   },
-  async register(fullName, email, password) {
+  async register(fullName, email, password = null) {
     return liveRequest("/auth/register", { method: "POST", body: { fullName, email, password } });
+  },
+  async registrationStatus(email = null) {
+    return liveRequest("/auth/registration-status", { method: "POST", body: { email } });
+  },
+  async reissueSetupRecoveryOtp(email) {
+    return liveRequest("/auth/setup-token/reissue", { method: "POST", body: { email } });
+  },
+  async verifySetupRecoveryOtp(email, otpCode) {
+    return liveRequest("/auth/setup-token/verify", { method: "POST", body: { email, otpCode } });
+  },
+  async completeRegistration(email, newPassword, deviceName = "DesktopBrowser") {
+    const res = await liveRequest("/auth/complete-registration", {
+      method: "POST",
+      body: { email, newPassword, deviceName }
+    });
+    setActiveSession(res.sessionToken, res.user.userId, res.user);
+    return {
+      sessionToken: res.sessionToken,
+      expiresAt: res.expiresAt,
+      mustChangePassword: Boolean(res.mustChangePassword),
+      dashboardRoute: res.dashboardRoute,
+      user: getCurrentUser()
+    };
+  },
+  async changeRequiredPassword(currentPassword, newPassword) {
+    const res = await liveRequest("/auth/change-required-password", {
+      method: "POST",
+      body: { currentPassword, newPassword }
+    });
+    const token = getSessionToken();
+    if (token && res.user?.userId) setActiveSession(token, res.user.userId, res.user);
+    return res;
+  },
+  async changePassword(currentPassword, newPassword) {
+    const res = await liveRequest("/auth/change-password", {
+      method: "POST",
+      body: { currentPassword, newPassword }
+    });
+    const token = getSessionToken();
+    if (token && res.user?.userId) setActiveSession(token, res.user.userId, res.user);
+    return res;
   },
   async verifyRegisterOtp(userId, otpCode) {
     return liveRequest("/auth/verify-otp", {
@@ -108,12 +191,14 @@ export const api = {
   },
 
   // Dashboards
-  async getDashboard() {
-    return liveRequest("/dashboards/overview");
+  async getDashboard(expectedRoleId = null) {
+    const q = expectedRoleId ? `?expectedRoleId=${encodeURIComponent(expectedRoleId)}` : "";
+    return liveRequest(`/dashboards/overview${q}`);
   },
 
   // Users & Roles
   async getUsers() { return liveRequest("/users"); },
+  async getPendingUsers() { return liveRequest("/users/pending"); },
   async getUserById(userId) {
     return liveRequest(`/users/${userId}`);
   },
@@ -125,6 +210,27 @@ export const api = {
       method: "PUT",
       body: { fullName, roleId: Number(roleId), status, expiryDate, stepUpOtp }
     });
+  },
+  async approveUser(userId, roleId, stepUpOtp = null) {
+    return liveRequest(`/users/${userId}/approve`, {
+      method: "POST",
+      body: { roleId: Number(roleId), stepUpOtp }
+    });
+  },
+  async rejectUser(userId, reason = null) {
+    return liveRequest(`/users/${userId}/reject`, {
+      method: "POST",
+      body: { reason }
+    });
+  },
+  async activateUser(userId) {
+    return liveRequest(`/users/${userId}/activate`, { method: "POST" });
+  },
+  async deactivateUser(userId) {
+    return liveRequest(`/users/${userId}/deactivate`, { method: "POST" });
+  },
+  async replaceSuperUser(payload) {
+    return liveRequest("/users/replace-superuser", { method: "POST", body: payload });
   },
   async lockUser(userId, reason = "Security administrator lock") {
     return liveRequest(`/users/${userId}/lock`, { method: "POST", body: { reason } });
