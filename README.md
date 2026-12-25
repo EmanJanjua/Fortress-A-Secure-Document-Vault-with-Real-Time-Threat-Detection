@@ -41,37 +41,52 @@ Fortress is a role-based secure document vault with SHA-256 file integrity check
 
 ## Exact Fresh Clone, Build & Run Steps (Live Demo)
 
-### 1. Clone the Repository
-```bash
+### 1. Clone & Open the Repository
+```powershell
 git clone https://github.com/EmanJanjua/Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection.git
 cd Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection
 ```
+Open the cloned `Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection` folder in **VS Code** (`File → Open Folder...`), then open VS Code Terminal (**`` Ctrl + ` ``**).
 
-### 2. Set Up SQL Server Database (`FortressDB`)
-Open terminal inside `Database\Scripts` and execute `RunAll.sql` (creates `FortressDB`, all 18 tables, stored procedures, views, triggers, seed data, and Migration `004` security constraints/principals):
-```bash
+### 2. Configure Gmail SMTP (`.env` for Real OTP Emails)
+**Why `.env` is not visible on GitHub and must be created manually:**  
+As a security best practice, real Gmail credentials and 16-character Google App Passwords must never be committed to public version control (and GitHub secret protection blocks exposed credentials). Because `.gitignore` excludes `.env`, the file does not appear in a fresh `git clone` and must be created manually once on the demo machine to enable real Gmail delivery:
+
+1. In VS Code Explorer, create a file named **`.env`** in the **repository root** (same level as `README.md`).
+2. Paste your SMTP credentials and press **`Ctrl + S`** to save:
+   ```env
+   Smtp__FromEmail=<your-gmail-address>
+   Smtp__Password=<your-16-char-google-app-password>
+   Email__EnableConsoleFallback=false
+   ```
+*(If `.env` is omitted, `Email:EnableConsoleFallback=true` in `Backend/Fortress.Api/appsettings.json` automatically prints OTP codes in the Backend terminal during Development demos.)*
+
+### 3. Set Up SQL Server Database (`FortressDB`)
+In the VS Code Terminal (at the repository root), run:
+```powershell
 cd Database\Scripts
 sqlcmd -S ".\SQLEXPRESS" -E -C -I -b -i "RunAll.sql"
 cd ..\..
 ```
 *(If `FortressDB` already exists on the machine from an older commit, run `Database/Migrations/003_SuperUserSystemIdAndApprovalWorkflow.sql`, `Database/Migrations/004_ApprovalPasswordSetupAndSuperUserReplacement.sql`, `Database/StoredProcedures/01_UserAndRoleProcedures.sql`, and `Database/Triggers/01_TR_ProtectSuperUser.sql` in order instead.)*
 
-### 3. Restore, Build, Test & Run the Backend API (C# / .NET)
-```bash
+### 4. Restore, Build, Test & Run the Backend API (C# / .NET)
+In the same VS Code Terminal, run:
+```powershell
 dotnet restore Backend\Fortress.sln
 dotnet build Backend\Fortress.sln
 dotnet test Backend\Fortress.sln
 dotnet run --project Backend\Fortress.Api --urls http://127.0.0.1:5199
 ```
-Keep this terminal open (`Now listening on: http://127.0.0.1:5199`).
-- When no `.env` Gmail SMTP config is present, `Email:EnableConsoleFallback` is `true` in `Backend/Fortress.Api/appsettings.json` (`Development`), so OTP verification codes print directly in this terminal.
+Wait for `Now listening on: http://127.0.0.1:5199` and **keep this terminal open**.
 
-### 4. Run the Frontend
-1. Open the cloned repository folder in **VS Code**.
-2. Right-click `Frontend/index.html` → **Open with Live Server** (opens at `http://127.0.0.1:5500/Frontend/index.html` or `http://127.0.0.1:5500/index.html`).
+### 5. Run the Frontend (`http://127.0.0.1:5500`)
+1. In VS Code Explorer, expand `Frontend/`.
+2. Right-click **`Frontend/index.html`** → **Open with Live Server** (opens at `http://127.0.0.1:5500/Frontend/index.html`).
+   - *(Alternative if Live Server is unavailable: open a second terminal and run `python -m http.server 5500 --directory Frontend`, then open `http://127.0.0.1:5500/index.html`.)*
 3. `Frontend/js/api.js` automatically connects port `5500` to `http://127.0.0.1:5199/api`.
 
-### 5. Initial Login for Demo
+### 6. Initial Login for Demo
 - **Super User Sign-In (`pages/auth/superuser-login.html`):**
   - **System ID:** `SYS-ADMIN-001`
   - **Temporary Initial Password:** `Admin@Fortress2026!` *(prompts to set a new permanent password on first login)*
