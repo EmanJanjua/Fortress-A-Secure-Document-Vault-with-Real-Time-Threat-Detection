@@ -112,6 +112,10 @@ public class SmtpEmailSender : IRichEmailSender
             if (_allowDevFallback)
             {
                 Console.WriteLine($"[DEV SMTP FALLBACK] To: {safeTo} | Subject: {safeSubject}");
+                if (!string.IsNullOrWhiteSpace(plainText))
+                {
+                    Console.WriteLine($"[DEV SMTP FALLBACK BODY] {plainText.Replace("\r", " ").Replace("\n", " | ")}");
+                }
                 return new EmailSendResult(true, "dev-smtp-fallback", null);
             }
 
