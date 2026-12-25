@@ -75,32 +75,31 @@ public static class EmailSecurityHelper
 <head>
   <meta charset=""utf-8"">
   <meta name=""viewport"" content=""width=device-width,initial-scale=1"">
-  <title>Fortress Verification Code</title>
+  <title>Fortress Verification</title>
 </head>
 <body style=""margin:0;padding:0;background-color:#F4F6F9;font-family:Segoe UI,Arial,Helvetica,sans-serif;color:#1F2937;"">
-  <div style=""display:none;max-height:0;overflow:hidden;opacity:0;"">Use your one-time Fortress verification code within 5 minutes.</div>
   <table role=""presentation"" width=""100%"" cellpadding=""0"" cellspacing=""0"" style=""background-color:#F4F6F9;padding:32px 16px;"">
     <tr>
       <td align=""center"">
         <table role=""presentation"" width=""540"" cellpadding=""0"" cellspacing=""0"" style=""max-width:540px;width:100%;background-color:#FFFFFF;border:1px solid #D9E2EC;border-radius:10px;overflow:hidden;"">
           <tr>
             <td style=""background-color:#1E5F8A;padding:20px 28px;color:#FFFFFF;"">
-              <div style=""font-size:18px;font-weight:700;letter-spacing:0.3px;"">Fortress Security Vault</div>
+              <div style=""font-size:18px;font-weight:700;letter-spacing:0.3px;"">Fortress Vault</div>
               <div style=""font-size:13px;color:#DCEEFB;margin-top:4px;"">{safePurpose}</div>
             </td>
           </tr>
           <tr>
             <td style=""padding:28px;"">
-              <p style=""margin:0 0 14px;font-size:15px;line-height:1.5;"">Hello {safeName},</p>
-              <p style=""margin:0 0 20px;font-size:15px;line-height:1.5;color:#374151;"">Enter the verification code below to complete your <strong>{safePurpose}</strong> request:</p>
+              <p style=""margin:0 0 14px;font-size:15px;line-height:1.5;"">Hi {safeName},</p>
+              <p style=""margin:0 0 20px;font-size:15px;line-height:1.5;color:#374151;"">Use this code to complete your <strong>{safePurpose}</strong> in Fortress Vault:</p>
               <div style=""margin:20px 0;padding:16px 20px;text-align:center;font-size:30px;font-weight:700;letter-spacing:8px;background-color:#F0F7FC;border:1px solid #B8D9F0;border-radius:8px;color:#1E5F8A;"">{safeCode}</div>
-              <p style=""margin:0 0 10px;font-size:13px;line-height:1.5;color:#4B5563;"">This code will expire in <strong>5 minutes</strong> and can only be used once.</p>
-              <p style=""margin:0;font-size:13px;line-height:1.5;color:#6B7280;"">For your security, do not share this code with anyone. If you did not request this verification, you can safely ignore this message.</p>
+              <p style=""margin:0 0 10px;font-size:13px;line-height:1.5;color:#4B5563;"">Valid for <strong>5 minutes</strong> (single use).</p>
+              <p style=""margin:0;font-size:13px;line-height:1.5;color:#6B7280;"">If you did not request this code, you can ignore this message.</p>
             </td>
           </tr>
           <tr>
             <td style=""padding:14px 28px;background-color:#F9FAFB;border-top:1px solid #E5E7EB;font-size:12px;color:#6B7280;"">
-              Automated transactional security notification from Fortress Security Vault.
+              Sent by Fortress Vault.
             </td>
           </tr>
         </table>

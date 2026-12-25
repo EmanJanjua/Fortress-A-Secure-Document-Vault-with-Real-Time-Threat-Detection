@@ -1,7 +1,7 @@
 -- ============================================================================
 -- MASTER RUNNER: RunAll.sql
 -- HOW TO RUN (from the Database\Scripts folder):
---   sqlcmd -S ".\SQLEXPRESS" -E -C -b -i "RunAll.sql"
+--   sqlcmd -S ".\SQLEXPRESS" -E -C -I -b -i "RunAll.sql"
 --
 -- Runs every Database folder script in strict dependency order:
 --   1. CreateDatabase
@@ -10,12 +10,13 @@
 --   4. Views
 --   5. Triggers
 --   6. SeedData
+--   7. Migrations (004 approval setup, constraints & least-privilege principals)
 -- ============================================================================
 
-PRINT '=== [1/6] Creating Database ===';
+PRINT '=== [1/7] Creating Database ===';
 :r .\01_CreateDatabase.sql
 
-PRINT '=== [2/6] Creating Tables, Foreign Keys, Checks & Indexes ===';
+PRINT '=== [2/7] Creating Tables, Foreign Keys, Checks & Indexes ===';
 :r ..\Tables\01_Roles.sql
 :r ..\Tables\02_Permissions.sql
 :r ..\Tables\03_Users.sql
@@ -35,25 +36,28 @@ PRINT '=== [2/6] Creating Tables, Foreign Keys, Checks & Indexes ===';
 :r ..\Tables\17_EmailNotifications.sql
 :r ..\Tables\18_SystemSettings.sql
 
-PRINT '=== [3/6] Creating Stored Procedures ===';
+PRINT '=== [3/7] Creating Stored Procedures ===';
 :r ..\StoredProcedures\01_UserAndRoleProcedures.sql
 :r ..\StoredProcedures\02_OtpProcedures.sql
 :r ..\StoredProcedures\03_VaultAndFileProcedures.sql
 :r ..\StoredProcedures\04_ThreatProcedures.sql
 
-PRINT '=== [4/6] Creating Views ===';
+PRINT '=== [4/7] Creating Views ===';
 :r ..\Views\01_ThreatAndAuditViews.sql
 :r ..\Views\02_VaultAndShareViews.sql
 
-PRINT '=== [5/6] Creating Security Triggers ===';
+PRINT '=== [5/7] Creating Security Triggers ===';
 :r ..\Triggers\01_TR_ProtectSuperUser.sql
 :r ..\Triggers\02_TR_ProtectAuditLog.sql
 :r ..\Triggers\03_TR_EnforceThreatLockout.sql
 
-PRINT '=== [6/6] Applying Seed Data ===';
+PRINT '=== [6/7] Applying Seed Data ===';
 :r ..\SeedData\01_SeedRolesAndPermissions.sql
 :r ..\SeedData\02_SeedThreatRulesAndSettings.sql
 :r ..\SeedData\03_SeedSuperUser.sql
+
+PRINT '=== [7/7] Applying Migration 004 (Constraints & Least-Privilege Principals) ===';
+:r ..\Migrations\004_ApprovalPasswordSetupAndSuperUserReplacement.sql
 
 PRINT '=== FortressDB setup completed successfully! ===';
 GO

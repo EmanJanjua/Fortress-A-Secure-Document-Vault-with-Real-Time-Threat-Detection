@@ -18,7 +18,7 @@ using Microsoft.Data.SqlClient;
 
 namespace Fortress.Modules.Module07_FileManagement;
 
-// ==================== 1. DOMAIN MODEL ====================
+// ==================== 1. MODEL & DTOs ====================
 
 public class VaultFile
 {
@@ -36,8 +36,6 @@ public class VaultFile
     public FileStatus Status { get; set; } = FileStatus.Active;
 }
 
-// ==================== 2. REQUEST DTO ====================
-
 public record UpdateFileMetadataRequest(string FileName);
 
 public record FileIntegrityResult(
@@ -50,7 +48,7 @@ public record FileIntegrityResult(
     string Status,
     string Message);
 
-// ==================== 3. INTERFACES ====================
+// ==================== 2. INTERFACES ====================
 
 public interface IFileRepository
 {
@@ -76,7 +74,7 @@ public interface IFileService
     void DeleteFile(User user, int fileId, ITopSecretSession? activeSession = null);
 }
 
-// ==================== 4. ADO.NET REPOSITORY ====================
+// ==================== 3. ADO.NET REPOSITORY ====================
 
 /// <summary>
 /// ADO.NET repository for dbo.Files, dbo.FileVersions, and dbo.sp_UploadFileMetadata.
@@ -85,83 +83,58 @@ public class FileRepository : BaseRepository, IFileRepository
 {
     public FileRepository(DatabaseConnection db) : base(db) { }
 
-    public VaultFile? GetById(int fileId)
-    {
-        const string sql = "SELECT * FROM dbo.Files WHERE FileId = @FileId;";
-        return ExecuteReaderSingle(sql, MapFile, new[] { new SqlParameter("@FileId", SqlDbType.Int) { Value = fileId } });
-    }
+    public VaultFile? GetById(int fileId) =>
+        ExecuteReaderSingle("SELECT * FROM dbo.Files WHERE FileId = @FileId;", MapFile, [Param("@FileId", SqlDbType.Int, fileId)]);
 
-    public IReadOnlyList<VaultFile> GetFilesByVault(int vaultId)
-    {
-        const string sql = "SELECT * FROM dbo.Files WHERE VaultId = @VaultId AND Status = 'Active' ORDER BY UploadedAt DESC;";
-        return ExecuteReader(sql, MapFile, new[] { new SqlParameter("@VaultId", SqlDbType.Int) { Value = vaultId } });
-    }
+    public IReadOnlyList<VaultFile> GetFilesByVault(int vaultId) =>
+        ExecuteReader(
+            "SELECT * FROM dbo.Files WHERE VaultId = @VaultId AND Status = 'Active' ORDER BY UploadedAt DESC;",
+            MapFile,
+            [Param("@VaultId", SqlDbType.Int, vaultId)]);
 
     public int InsertFile(VaultFile file)
     {
-        var outParam = new SqlParameter("@NewFileId", SqlDbType.Int) { Direction = ParameterDirection.Output };
-        var parameters = new[]
-        {
-            new SqlParameter("@VaultId", SqlDbType.Int) { Value = file.VaultId },
-            new SqlParameter("@FileName", SqlDbType.NVarChar, 255) { Value = file.FileName },
-            new SqlParameter("@StoredFileName", SqlDbType.NVarChar, 255) { Value = file.StoredFileName },
-            new SqlParameter("@StoredPath", SqlDbType.NVarChar, 500) { Value = file.StoredPath },
-            new SqlParameter("@Extension", SqlDbType.NVarChar, 15) { Value = file.Extension },
-            new SqlParameter("@ContentType", SqlDbType.NVarChar, 100) { Value = (object?)file.ContentType ?? DBNull.Value },
-            new SqlParameter("@SizeBytes", SqlDbType.BigInt) { Value = file.SizeBytes },
-            new SqlParameter("@UploadedBy", SqlDbType.Int) { Value = file.UploadedBy },
-            new SqlParameter("@FileHash", SqlDbType.VarBinary, 32) { Value = file.FileHash },
-            outParam
-        };
+        var outId = new SqlParameter("@NewFileId", SqlDbType.Int) { Direction = ParameterDirection.Output };
+        ExecuteNonQuery("dbo.sp_UploadFileMetadata", [
+            Param("@VaultId", SqlDbType.Int, file.VaultId),
+            Param("@FileName", SqlDbType.NVarChar, file.FileName, 255),
+            Param("@StoredFileName", SqlDbType.NVarChar, file.StoredFileName, 255),
+            Param("@StoredPath", SqlDbType.NVarChar, file.StoredPath, 500),
+            Param("@Extension", SqlDbType.NVarChar, file.Extension, 15),
+            Param("@ContentType", SqlDbType.NVarChar, (object?)file.ContentType ?? DBNull.Value, 100),
+            Param("@SizeBytes", SqlDbType.BigInt, file.SizeBytes),
+            Param("@UploadedBy", SqlDbType.Int, file.UploadedBy),
+            Param("@FileHash", SqlDbType.VarBinary, file.FileHash, 32),
+            outId
+        ], CommandType.StoredProcedure);
 
-        ExecuteNonQuery("dbo.sp_UploadFileMetadata", parameters, CommandType.StoredProcedure);
-        file.FileId = (int)outParam.Value;
+        file.FileId = (int)outId.Value;
         return file.FileId;
     }
 
-    public void UpdateFileStatus(int fileId, string status)
-    {
-        const string sql = "UPDATE dbo.Files SET Status = @Status WHERE FileId = @FileId;";
-        var parameters = new[]
-        {
-            new SqlParameter("@FileId", SqlDbType.Int) { Value = fileId },
-            new SqlParameter("@Status", SqlDbType.NVarChar, 20) { Value = status }
-        };
-        ExecuteNonQuery(sql, parameters);
-    }
+    public void UpdateFileStatus(int fileId, string status) =>
+        ExecuteNonQuery("UPDATE dbo.Files SET Status = @Status WHERE FileId = @FileId;", [
+            Param("@FileId", SqlDbType.Int, fileId),
+            Param("@Status", SqlDbType.NVarChar, status, 20)
+        ]);
 
-    public void UpdateFileName(int fileId, string newFileName)
-    {
-        const string sql = "UPDATE dbo.Files SET FileName = @FileName WHERE FileId = @FileId;";
-        var parameters = new[]
-        {
-            new SqlParameter("@FileId", SqlDbType.Int) { Value = fileId },
-            new SqlParameter("@FileName", SqlDbType.NVarChar, 255) { Value = newFileName }
-        };
-        ExecuteNonQuery(sql, parameters);
-    }
+    public void UpdateFileName(int fileId, string newFileName) =>
+        ExecuteNonQuery("UPDATE dbo.Files SET FileName = @FileName WHERE FileId = @FileId;", [
+            Param("@FileId", SqlDbType.Int, fileId),
+            Param("@FileName", SqlDbType.NVarChar, newFileName, 255)
+        ]);
 
-    public void UpdateFileAfterNewVersion(int fileId, string storedFileName, string storedPath, long sizeBytes, byte[] fileHash)
-    {
-        const string sql = @"
+    public void UpdateFileAfterNewVersion(int fileId, string storedFileName, string storedPath, long sizeBytes, byte[] fileHash) =>
+        ExecuteNonQuery(@"
             UPDATE dbo.Files
-            SET StoredFileName = @StoredFileName,
-                StoredPath = @StoredPath,
-                SizeBytes = @SizeBytes,
-                FileHash = @FileHash,
-                UploadedAt = SYSUTCDATETIME()
-            WHERE FileId = @FileId;";
-
-        var parameters = new[]
-        {
-            new SqlParameter("@FileId", SqlDbType.Int) { Value = fileId },
-            new SqlParameter("@StoredFileName", SqlDbType.NVarChar, 255) { Value = storedFileName },
-            new SqlParameter("@StoredPath", SqlDbType.NVarChar, 500) { Value = storedPath },
-            new SqlParameter("@SizeBytes", SqlDbType.BigInt) { Value = sizeBytes },
-            new SqlParameter("@FileHash", SqlDbType.VarBinary, 32) { Value = fileHash }
-        };
-        ExecuteNonQuery(sql, parameters);
-    }
+            SET StoredFileName = @StoredFileName, StoredPath = @StoredPath, SizeBytes = @SizeBytes, FileHash = @FileHash, UploadedAt = SYSUTCDATETIME()
+            WHERE FileId = @FileId;", [
+            Param("@FileId", SqlDbType.Int, fileId),
+            Param("@StoredFileName", SqlDbType.NVarChar, storedFileName, 255),
+            Param("@StoredPath", SqlDbType.NVarChar, storedPath, 500),
+            Param("@SizeBytes", SqlDbType.BigInt, sizeBytes),
+            Param("@FileHash", SqlDbType.VarBinary, fileHash, 32)
+        ]);
 
     public void InsertVersion(FileVersion version)
     {
@@ -170,23 +143,24 @@ public class FileRepository : BaseRepository, IFileRepository
             VALUES (@FileId, @VersionNumber, @StoredPath, @FileHash, @SizeBytes, @UploadedBy, SYSUTCDATETIME());
             SELECT CAST(SCOPE_IDENTITY() AS INT);";
 
-        var parameters = new[]
-        {
-            new SqlParameter("@FileId", SqlDbType.Int) { Value = version.FileId },
-            new SqlParameter("@VersionNumber", SqlDbType.Int) { Value = version.VersionNumber },
-            new SqlParameter("@StoredPath", SqlDbType.NVarChar, 500) { Value = version.StoredPath },
-            new SqlParameter("@FileHash", SqlDbType.VarBinary, 32) { Value = version.FileHash },
-            new SqlParameter("@SizeBytes", SqlDbType.BigInt) { Value = version.SizeBytes },
-            new SqlParameter("@UploadedBy", SqlDbType.Int) { Value = version.UploadedBy }
-        };
-
-        version.VersionId = ExecuteScalar<int>(sql, parameters);
+        version.VersionId = ExecuteScalar<int>(sql, [
+            Param("@FileId", SqlDbType.Int, version.FileId),
+            Param("@VersionNumber", SqlDbType.Int, version.VersionNumber),
+            Param("@StoredPath", SqlDbType.NVarChar, version.StoredPath, 500),
+            Param("@FileHash", SqlDbType.VarBinary, version.FileHash, 32),
+            Param("@SizeBytes", SqlDbType.BigInt, version.SizeBytes),
+            Param("@UploadedBy", SqlDbType.Int, version.UploadedBy)
+        ]);
     }
 
-    public IReadOnlyList<FileVersion> GetVersions(int fileId)
+    public IReadOnlyList<FileVersion> GetVersions(int fileId) =>
+        ExecuteReader("SELECT * FROM dbo.FileVersions WHERE FileId = @FileId ORDER BY VersionNumber DESC;", MapVersion, [Param("@FileId", SqlDbType.Int, fileId)]);
+
+    private static SqlParameter Param(string name, SqlDbType type, object? value, int? size = null)
     {
-        const string sql = "SELECT * FROM dbo.FileVersions WHERE FileId = @FileId ORDER BY VersionNumber DESC;";
-        return ExecuteReader(sql, MapVersion, new[] { new SqlParameter("@FileId", SqlDbType.Int) { Value = fileId } });
+        var p = new SqlParameter(name, type) { Value = value ?? DBNull.Value };
+        if (size.HasValue) p.Size = size.Value;
+        return p;
     }
 
     private static VaultFile MapFile(SqlDataReader rdr)
@@ -222,11 +196,11 @@ public class FileRepository : BaseRepository, IFileRepository
     };
 }
 
-// ==================== 5. BUSINESS SERVICE ====================
+// ==================== 4. BUSINESS SERVICE ====================
 
 /// <summary>
-/// Manages secure document upload, extension & magic-byte validation, SHA-256 integrity,
-/// path-traversal prevention, download, rename, and soft delete.
+/// Manages document upload, file-type &amp; magic-byte checks, SHA-256 integrity verification,
+/// path-traversal protection, download, rename, and soft delete.
 /// </summary>
 public class FileService : IFileService
 {
@@ -237,12 +211,9 @@ public class FileService : IFileService
     private readonly string _storageRoot;
     private readonly DatabaseConnection? _db;
 
-    private const long MaxFileSizeBytes = 25 * 1024 * 1024; // 25 MB
-
+    private const long MaxFileSizeBytes = 25 * 1024 * 1024;
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".pdf", ".docx", ".xlsx", ".jpg", ".jpeg", ".png", ".txt"
-    };
+        { ".pdf", ".docx", ".xlsx", ".jpg", ".jpeg", ".png", ".txt" };
 
     public FileService(
         IFileRepository fileRepository,
@@ -268,58 +239,36 @@ public class FileService : IFileService
 
     public VaultFile UploadFile(User user, int vaultId, string sourceFilePath, string? optionalDisplayName = null)
     {
-        if (user == null) throw new ArgumentNullException(nameof(user));
+        ArgumentNullException.ThrowIfNull(user);
         if (!File.Exists(sourceFilePath)) throw new FileNotFoundException("Source file does not exist.", sourceFilePath);
 
         using var sourceStream = new FileStream(sourceFilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        string displayName = optionalDisplayName ?? Path.GetFileName(sourceFilePath);
-        return SaveNewFileInternal(user, vaultId, sourceStream, displayName, null, isOtpVerified: true);
+        return SaveNewFileInternal(user, vaultId, sourceStream, optionalDisplayName ?? Path.GetFileName(sourceFilePath), null, isOtpVerified: true);
     }
 
-    public VaultFile UploadFileStream(
-        User user,
-        int vaultId,
-        Stream contentStream,
-        string fileName,
-        string? contentType = null,
-        ITopSecretSession? activeSession = null)
+    public VaultFile UploadFileStream(User user, int vaultId, Stream contentStream, string fileName, string? contentType = null, ITopSecretSession? activeSession = null)
     {
-        if (user == null) throw new ArgumentNullException(nameof(user));
-        if (contentStream == null) throw new ArgumentNullException(nameof(contentStream));
-
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(contentStream);
         bool topSecretOk = activeSession != null && activeSession.HasValidTopSecretStepUp(vaultId);
         return SaveNewFileInternal(user, vaultId, contentStream, fileName, contentType, topSecretOk);
     }
 
-    public FileVersion UploadNewVersionStream(
-        User user,
-        int fileId,
-        Stream contentStream,
-        string fileName,
-        ITopSecretSession? activeSession = null)
+    public FileVersion UploadNewVersionStream(User user, int fileId, Stream contentStream, string fileName, ITopSecretSession? activeSession = null)
     {
-        if (user == null) throw new ArgumentNullException(nameof(user));
-        if (contentStream == null) throw new ArgumentNullException(nameof(contentStream));
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(contentStream);
 
-        var existing = _fileRepository.GetById(fileId);
-        if (existing == null || existing.Status != FileStatus.Active)
-            throw new FileNotFoundException("Target file not found or inactive.");
-
-        bool topSecretOk = activeSession != null && activeSession.HasValidTopSecretStepUp(existing.VaultId);
-        var ctx = new VaultAccessContext { VaultId = existing.VaultId, RequestedAction = "UPLOAD", IsOtpVerifiedForTopSecret = topSecretOk };
-        if (!_accessGuard.Check(user, PermissionCodes.FileUpload, $"FileId:{fileId}", ctx))
-            throw new AccessDeniedException("Permission denied to upload a new version.", PermissionCodes.FileUpload, $"FileId:{fileId}");
+        var existing = GetActiveFileOrThrow(fileId, "Target file not found or inactive.");
+        EnsureVaultAccess(user, existing.VaultId, PermissionCodes.FileUpload, "UPLOAD", $"FileId:{fileId}", "Permission denied to upload a new version.", activeSession);
 
         string safeName = Path.GetFileName(fileName);
         string extension = Path.GetExtension(safeName).ToLowerInvariant();
         if (!string.Equals(extension, existing.Extension, StringComparison.OrdinalIgnoreCase))
             throw new FileValidationException($"New version extension '{extension}' must match '{existing.Extension}'.", safeName);
 
-        var versions = _fileRepository.GetVersions(fileId);
-        int nextVersion = FileVersioningHelper.GetNextVersionNumber(versions);
-
-        var (storedFileName, relativeStoredPath, fullStoredPath, writtenBytes, fileHash) =
-            WriteAndVerifyBlob(existing.VaultId, extension, safeName, contentStream);
+        int nextVersion = FileVersioningHelper.GetNextVersionNumber(_fileRepository.GetVersions(fileId));
+        var (storedName, relativePath, fullPath, writtenBytes, fileHash) = WriteAndVerifyBlob(existing.VaultId, extension, safeName, contentStream);
 
         try
         {
@@ -327,7 +276,7 @@ public class FileService : IFileService
             {
                 FileId = fileId,
                 VersionNumber = nextVersion,
-                StoredPath = relativeStoredPath,
+                StoredPath = relativePath,
                 FileHash = fileHash,
                 SizeBytes = writtenBytes,
                 UploadedBy = user.UserId,
@@ -335,26 +284,22 @@ public class FileService : IFileService
             };
 
             _fileRepository.InsertVersion(newVer);
-            _fileRepository.UpdateFileAfterNewVersion(fileId, storedFileName, relativeStoredPath, writtenBytes, fileHash);
+            _fileRepository.UpdateFileAfterNewVersion(fileId, storedName, relativePath, writtenBytes, fileHash);
             _auditLogger.Log(user.UserId, "FILE_VERSION_UPLOAD", $"FileId:{fileId}|v{nextVersion}", AuditResult.Allowed);
             return newVer;
         }
         catch
         {
-            TryDeleteFile(fullStoredPath);
+            TryDeleteFile(fullPath);
             throw;
         }
     }
 
     public VaultFile RenameFile(User user, int fileId, string newFileName, ITopSecretSession? activeSession = null)
     {
-        if (user == null) throw new ArgumentNullException(nameof(user));
+        ArgumentNullException.ThrowIfNull(user);
         var file = _fileRepository.GetById(fileId) ?? throw new FileNotFoundException("File not found.");
-
-        bool topSecretOk = activeSession != null && activeSession.HasValidTopSecretStepUp(file.VaultId);
-        var ctx = new VaultAccessContext { VaultId = file.VaultId, RequestedAction = "UPLOAD", IsOtpVerifiedForTopSecret = topSecretOk };
-        if (!_accessGuard.Check(user, PermissionCodes.FileUpload, $"FileId:{fileId}", ctx))
-            throw new AccessDeniedException("Permission denied to edit file metadata.", PermissionCodes.FileUpload, $"FileId:{fileId}");
+        EnsureVaultAccess(user, file.VaultId, PermissionCodes.FileUpload, "UPLOAD", $"FileId:{fileId}", "Permission denied to edit file metadata.", activeSession);
 
         string sanitized = Path.GetFileName(newFileName?.Trim() ?? string.Empty);
         if (string.IsNullOrWhiteSpace(sanitized))
@@ -366,51 +311,26 @@ public class FileService : IFileService
         return file;
     }
 
-    public (Stream ContentStream, VaultFile Metadata) DownloadFile(
-        User user,
-        int fileId,
-        int? versionNumber = null,
-        ITopSecretSession? activeSession = null)
+    public (Stream ContentStream, VaultFile Metadata) DownloadFile(User user, int fileId) =>
+        DownloadFile(user, fileId, null, null);
+
+    public (Stream ContentStream, VaultFile Metadata) DownloadFile(User user, int fileId, int? versionNumber = null, ITopSecretSession? activeSession = null)
     {
-        if (user == null) throw new ArgumentNullException(nameof(user));
+        ArgumentNullException.ThrowIfNull(user);
+        var file = GetActiveFileOrThrow(fileId, "Requested file record not found or is quarantined.");
+        EnsureVaultAccess(user, file.VaultId, PermissionCodes.FileDownload, "DOWNLOAD", $"FileId:{fileId}", "Download access denied for this file.", activeSession);
 
-        var file = _fileRepository.GetById(fileId);
-        if (file == null || file.Status != FileStatus.Active)
-            throw new FileNotFoundException("Requested file record not found or is quarantined.");
-
-        bool topSecretOk = activeSession != null && activeSession.HasValidTopSecretStepUp(file.VaultId);
-        var ctx = new VaultAccessContext { VaultId = file.VaultId, RequestedAction = "DOWNLOAD", IsOtpVerifiedForTopSecret = topSecretOk };
-        if (!_accessGuard.Check(user, PermissionCodes.FileDownload, $"FileId:{fileId}", ctx))
-            throw new AccessDeniedException("Download access denied for this file.", PermissionCodes.FileDownload, $"FileId:{fileId}");
-
-        string targetRelativePath = file.StoredPath;
-        byte[] expectedHash = file.FileHash;
-        if (versionNumber.HasValue)
-        {
-            FileVersion? matchedVersion = FileVersioningHelper.FindVersionByNumber(
-                _fileRepository.GetVersions(fileId),
-                versionNumber.Value);
-
-            if (matchedVersion == null)
-                throw new FileNotFoundException($"Version {versionNumber.Value} not found.");
-
-            targetRelativePath = matchedVersion.StoredPath;
-            expectedHash = matchedVersion.FileHash;
-        }
-
-        // Prevent path traversal outside the storage root.
-        string fullPath = Path.GetFullPath(Path.Combine(_storageRoot, targetRelativePath));
-        if (!fullPath.StartsWith(_storageRoot, StringComparison.OrdinalIgnoreCase))
+        var (relativePath, expectedHash, fullPath, isSafe) = ResolveTargetLocation(fileId, file, versionNumber);
+        if (!isSafe)
         {
             _threatEngine.RecordEvent(user.UserId, "ACCESS_DENIED", "Path traversal attack detected during download");
-            _auditLogger.Log(user.UserId, "SECURITY_ALERT_PATH_TRAVERSAL", targetRelativePath, AuditResult.Denied);
+            _auditLogger.Log(user.UserId, "SECURITY_ALERT_PATH_TRAVERSAL", relativePath, AuditResult.Denied);
             throw new FortressException("Security violation: Path traversal detected.");
         }
 
         if (!File.Exists(fullPath))
             throw new FileNotFoundException("Physical file not found in storage vault.");
 
-        // Verify SHA-256 integrity before streaming bytes back.
         using (var verifyStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             if (!FileVersioningHelper.VerifyChecksumMatches(verifyStream, expectedHash))
@@ -423,61 +343,28 @@ public class FileService : IFileService
         string label = versionNumber.HasValue ? $"{file.FileName} (v{versionNumber})" : file.FileName;
         _auditLogger.Log(user.UserId, "FILE_DOWNLOAD", label, AuditResult.Allowed);
 
-        // Trigger EXCESS_DOWNLOAD if user downloaded more than 5 files in the last 2 minutes
         if (_db != null && ThreatDetector.HasExcessDownloads(_db, user.UserId))
-        {
             _threatEngine.RecordEvent(user.UserId, "EXCESS_DOWNLOAD", "More than 5 file downloads within 2 minutes");
-        }
 
-        var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        return (stream, file);
+        return (new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read), file);
     }
 
-    public (Stream ContentStream, VaultFile Metadata) DownloadFile(User user, int fileId) =>
-        DownloadFile(user, fileId, null, null);
-
     /// <summary>
-    /// Recomputes SHA-256 over the stored physical file on disk and compares it against
-    /// the database FileHash without streaming the document back to the browser.
+    /// Recomputes SHA-256 over the stored file on disk and compares it against the stored FileHash.
     /// </summary>
-    public FileIntegrityResult VerifyFileIntegrity(
-        User user,
-        int fileId,
-        int? versionNumber = null,
-        ITopSecretSession? activeSession = null)
+    public FileIntegrityResult VerifyFileIntegrity(User user, int fileId, int? versionNumber = null, ITopSecretSession? activeSession = null)
     {
-        if (user == null) throw new ArgumentNullException(nameof(user));
+        ArgumentNullException.ThrowIfNull(user);
+        var file = GetActiveFileOrThrow(fileId, "Requested file record not found or is inactive.");
+        EnsureVaultAccess(user, file.VaultId, PermissionCodes.FileView, "VIEW", $"FileId:{fileId}", "View permission denied for this file.", activeSession);
 
-        var file = _fileRepository.GetById(fileId);
-        if (file == null || file.Status != FileStatus.Active)
-            throw new FileNotFoundException("Requested file record not found or is inactive.");
-
-        bool topSecretOk = activeSession != null && activeSession.HasValidTopSecretStepUp(file.VaultId);
-        var ctx = new VaultAccessContext { VaultId = file.VaultId, RequestedAction = "VIEW", IsOtpVerifiedForTopSecret = topSecretOk };
-        if (!_accessGuard.Check(user, PermissionCodes.FileView, $"FileId:{fileId}", ctx))
-            throw new AccessDeniedException("View permission denied for this file.", PermissionCodes.FileView, $"FileId:{fileId}");
-
-        string targetRelativePath = file.StoredPath;
-        byte[] expectedHash = file.FileHash;
-        if (versionNumber.HasValue)
-        {
-            FileVersion? matchedVersion = FileVersioningHelper.FindVersionByNumber(
-                _fileRepository.GetVersions(fileId),
-                versionNumber.Value);
-
-            if (matchedVersion == null)
-                throw new FileNotFoundException($"Version {versionNumber.Value} not found.");
-
-            targetRelativePath = matchedVersion.StoredPath;
-            expectedHash = matchedVersion.FileHash;
-        }
-
+        var (relativePath, expectedHash, fullPath, isSafe) = ResolveTargetLocation(fileId, file, versionNumber);
         string expectedHex = CryptoHelper.ToHexString(expectedHash);
-        string fullPath = Path.GetFullPath(Path.Combine(_storageRoot, targetRelativePath));
-        if (!fullPath.StartsWith(_storageRoot, StringComparison.OrdinalIgnoreCase))
+
+        if (!isSafe)
         {
             _threatEngine.RecordEvent(user.UserId, "ACCESS_DENIED", "Path traversal attack detected during integrity check");
-            _auditLogger.Log(user.UserId, "SECURITY_ALERT_PATH_TRAVERSAL", targetRelativePath, AuditResult.Denied);
+            _auditLogger.Log(user.UserId, "SECURITY_ALERT_PATH_TRAVERSAL", relativePath, AuditResult.Denied);
             return new FileIntegrityResult(false, fileId, file.FileName, versionNumber, expectedHex, string.Empty, "SecurityViolation", "Security violation: Path traversal detected.");
         }
 
@@ -488,16 +375,13 @@ public class FileService : IFileService
         }
 
         byte[] actualHash;
-        using (var verifyStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
-        {
-            actualHash = CryptoHelper.ComputeSha256(verifyStream);
-        }
+        using (var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            actualHash = CryptoHelper.ComputeSha256(fs);
 
         string actualHex = CryptoHelper.ToHexString(actualHash);
-        bool matches = CryptoHelper.ConstantTimeEquals(actualHash, expectedHash);
         string label = versionNumber.HasValue ? $"{file.FileName} (v{versionNumber})" : file.FileName;
 
-        if (!matches)
+        if (!CryptoHelper.ConstantTimeEquals(actualHash, expectedHash))
         {
             _auditLogger.Log(user.UserId, "FILE_INTEGRITY_TAMPERED", label, AuditResult.Denied);
             return new FileIntegrityResult(false, fileId, file.FileName, versionNumber, expectedHex, actualHex, "Tampered", "SHA-256 mismatch: Stored document differs from its recorded digest.");
@@ -509,7 +393,7 @@ public class FileService : IFileService
 
     public void DeleteFile(User user, int fileId, ITopSecretSession? activeSession = null)
     {
-        if (user == null) throw new ArgumentNullException(nameof(user));
+        ArgumentNullException.ThrowIfNull(user);
         var file = _fileRepository.GetById(fileId);
         if (file == null) return;
 
@@ -522,13 +406,41 @@ public class FileService : IFileService
         _auditLogger.Log(user.UserId, "FILE_DELETE", file.FileName, AuditResult.Allowed);
     }
 
-    private VaultFile SaveNewFileInternal(
-        User user,
-        int vaultId,
-        Stream contentStream,
-        string fileName,
-        string? contentType,
-        bool isOtpVerified)
+    private VaultFile GetActiveFileOrThrow(int fileId, string notFoundMessage)
+    {
+        var file = _fileRepository.GetById(fileId);
+        if (file == null || file.Status != FileStatus.Active)
+            throw new FileNotFoundException(notFoundMessage);
+        return file;
+    }
+
+    private void EnsureVaultAccess(User user, int vaultId, string permission, string action, string resource, string deniedMsg, ITopSecretSession? session)
+    {
+        bool topSecretOk = session != null && session.HasValidTopSecretStepUp(vaultId);
+        var ctx = new VaultAccessContext { VaultId = vaultId, RequestedAction = action, IsOtpVerifiedForTopSecret = topSecretOk };
+        if (!_accessGuard.Check(user, permission, resource, ctx))
+            throw new AccessDeniedException(deniedMsg, permission, resource);
+    }
+
+    private (string RelativePath, byte[] ExpectedHash, string FullPath, bool IsSafe) ResolveTargetLocation(int fileId, VaultFile file, int? versionNumber)
+    {
+        string relativePath = file.StoredPath;
+        byte[] expectedHash = file.FileHash;
+
+        if (versionNumber.HasValue)
+        {
+            var matched = FileVersioningHelper.FindVersionByNumber(_fileRepository.GetVersions(fileId), versionNumber.Value)
+                ?? throw new FileNotFoundException($"Version {versionNumber.Value} not found.");
+            relativePath = matched.StoredPath;
+            expectedHash = matched.FileHash;
+        }
+
+        string fullPath = Path.GetFullPath(Path.Combine(_storageRoot, relativePath));
+        bool isSafe = fullPath.StartsWith(_storageRoot, StringComparison.OrdinalIgnoreCase);
+        return (relativePath, expectedHash, fullPath, isSafe);
+    }
+
+    private VaultFile SaveNewFileInternal(User user, int vaultId, Stream contentStream, string fileName, string? contentType, bool isOtpVerified)
     {
         string safeName = Path.GetFileName(fileName);
         if (string.IsNullOrWhiteSpace(safeName))
@@ -542,8 +454,7 @@ public class FileService : IFileService
         if (!AllowedExtensions.Contains(extension))
             throw new FileValidationException($"File extension '{extension}' is not permitted.", safeName);
 
-        var (storedFileName, relativeStoredPath, fullStoredPath, writtenBytes, fileHash) =
-            WriteAndVerifyBlob(vaultId, extension, safeName, contentStream);
+        var (storedName, relativePath, fullPath, writtenBytes, fileHash) = WriteAndVerifyBlob(vaultId, extension, safeName, contentStream);
 
         try
         {
@@ -551,8 +462,8 @@ public class FileService : IFileService
             {
                 VaultId = vaultId,
                 FileName = safeName,
-                StoredFileName = storedFileName,
-                StoredPath = relativeStoredPath,
+                StoredFileName = storedName,
+                StoredPath = relativePath,
                 Extension = extension,
                 ContentType = string.IsNullOrWhiteSpace(contentType) ? GetMimeType(extension) : contentType,
                 SizeBytes = writtenBytes,
@@ -568,30 +479,26 @@ public class FileService : IFileService
         }
         catch
         {
-            // Compensation Pattern: clean up disk blob if SQL insert fails.
-            TryDeleteFile(fullStoredPath);
+            TryDeleteFile(fullPath); // Remove disk file if SQL insert fails
             throw;
         }
     }
 
     private (string StoredFileName, string RelativePath, string FullPath, long WrittenBytes, byte[] FileHash) WriteAndVerifyBlob(
-        int vaultId,
-        string extension,
-        string safeName,
-        Stream contentStream)
+        int vaultId, string extension, string safeName, Stream contentStream)
     {
         string vaultDir = Path.Combine(_storageRoot, $"Vault_{vaultId}");
         if (!Directory.Exists(vaultDir))
             Directory.CreateDirectory(vaultDir);
 
-        string storedFileName = $"{Guid.NewGuid():N}{extension}";
-        string fullStoredPath = Path.Combine(vaultDir, storedFileName);
-        string relativeStoredPath = Path.Combine($"Vault_{vaultId}", storedFileName);
+        string storedName = $"{Guid.NewGuid():N}{extension}";
+        string fullPath = Path.Combine(vaultDir, storedName);
+        string relativePath = Path.Combine($"Vault_{vaultId}", storedName);
 
         try
         {
             long writtenBytes;
-            using (var dest = new FileStream(fullStoredPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var dest = new FileStream(fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 contentStream.CopyTo(dest);
                 writtenBytes = dest.Length;
@@ -600,47 +507,39 @@ public class FileService : IFileService
             if (writtenBytes <= 0 || writtenBytes > MaxFileSizeBytes)
                 throw new FileValidationException($"File size ({writtenBytes} bytes) exceeds allowed range (1 B - 25 MB).", safeName);
 
-            ValidateFileSignature(fullStoredPath, extension);
+            ValidateFileSignature(fullPath, extension);
 
-            byte[] fileHash;
-            using (var hashStream = new FileStream(fullStoredPath, FileMode.Open, FileAccess.Read, FileShare.Read))
-            {
-                fileHash = CryptoHelper.ComputeSha256(hashStream);
-            }
-
-            return (storedFileName, relativeStoredPath, fullStoredPath, writtenBytes, fileHash);
+            using var hashStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            byte[] fileHash = CryptoHelper.ComputeSha256(hashStream);
+            return (storedName, relativePath, fullPath, writtenBytes, fileHash);
         }
         catch
         {
-            TryDeleteFile(fullStoredPath);
+            TryDeleteFile(fullPath);
             throw;
         }
     }
 
     private static void TryDeleteFile(string path)
     {
-        if (File.Exists(path))
-        {
-            try { File.Delete(path); } catch { }
-        }
+        if (File.Exists(path)) { try { File.Delete(path); } catch { } }
     }
 
     private static void ValidateFileSignature(string path, string extension)
     {
-        byte[] header = new byte[8];
+        byte[] h = new byte[8];
         using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            int read = fs.Read(header, 0, header.Length);
-            if (read < 4 && extension != ".txt")
+            if (fs.Read(h, 0, h.Length) < 4 && extension != ".txt")
                 throw new FileValidationException("Corrupted or empty file.", Path.GetFileName(path));
         }
 
         bool valid = extension switch
         {
-            ".pdf" => header[0] == 0x25 && header[1] == 0x50 && header[2] == 0x44 && header[3] == 0x46,
-            ".docx" or ".xlsx" => header[0] == 0x50 && header[1] == 0x4B && header[2] == 0x03 && header[3] == 0x04,
-            ".jpg" or ".jpeg" => header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF,
-            ".png" => header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47,
+            ".pdf" => h[0] == 0x25 && h[1] == 0x50 && h[2] == 0x44 && h[3] == 0x46,
+            ".docx" or ".xlsx" => h[0] == 0x50 && h[1] == 0x4B && h[2] == 0x03 && h[3] == 0x04,
+            ".jpg" or ".jpeg" => h[0] == 0xFF && h[1] == 0xD8 && h[2] == 0xFF,
+            ".png" => h[0] == 0x89 && h[1] == 0x50 && h[2] == 0x4E && h[3] == 0x47,
             ".txt" => true,
             _ => false
         };
@@ -649,7 +548,7 @@ public class FileService : IFileService
             throw new FileValidationException($"File header signature does not match declared extension '{extension}'.", Path.GetFileName(path));
     }
 
-    private static string GetMimeType(string extension) => extension switch
+    private static string GetMimeType(string ext) => ext switch
     {
         ".pdf" => "application/pdf",
         ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -661,7 +560,7 @@ public class FileService : IFileService
     };
 }
 
-// ==================== 6. WEB API CONTROLLER ====================
+// ==================== 5. WEB API CONTROLLER ====================
 
 [ApiController]
 [RequireAuth]
@@ -700,76 +599,38 @@ public class FilesController : ControllerBase
     [HttpGet("vaults/{vaultId:int}/files")]
     public IActionResult GetVaultFiles(int vaultId)
     {
-        var user = CurrentUser();
-        var session = CurrentSession();
-        if (user == null || session == null)
-            return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+        if (!TryGetAuth(out var user, out var session, out var err)) return err!;
 
         string? stepUpOtp = Request.Headers["X-StepUp-Otp"].FirstOrDefault();
         var files = _vaultService.GetVaultFiles(user, vaultId, stepUpOtp, session);
-        var result = new List<object>();
-        foreach (VaultFile f in files)
-            result.Add(MapFileDto(f));
-        return Ok(result);
+        return Ok(files.Select(MapFileDto).ToList());
     }
 
     [HttpPost("vaults/{vaultId:int}/files")]
     [RequestSizeLimit(30 * 1024 * 1024)]
     public IActionResult UploadFile(int vaultId, IFormFile file)
     {
-        var user = CurrentUser();
-        var session = CurrentSession();
-        if (user == null || session == null)
-            return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
-
-        if (file == null || file.Length == 0)
-            throw new FileValidationException("Uploaded file payload is empty.");
+        if (!TryGetAuth(out var user, out var session, out var err)) return err!;
+        if (file == null || file.Length == 0) throw new FileValidationException("Uploaded file payload is empty.");
 
         EnsureTopSecretStepUpIfHeaderProvided(user, session, vaultId);
         using var stream = file.OpenReadStream();
-        var saved = _fileService.UploadFileStream(user, vaultId, stream, file.FileName, file.ContentType, session);
-        return StatusCode(StatusCodes.Status201Created, MapFileDto(saved));
+        return StatusCode(StatusCodes.Status201Created, MapFileDto(_fileService.UploadFileStream(user, vaultId, stream, file.FileName, file.ContentType, session)));
     }
 
     [HttpGet("files/{fileId:int}")]
     public IActionResult GetFileById(int fileId)
     {
-        var user = CurrentUser();
-        var session = CurrentSession();
-        if (user == null || session == null)
-            return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+        if (!TryGetAuth(out var user, out var session, out var err)) return err!;
+        if (!TryLoadFile(fileId, user, session, activeOnly: true, out var file, out err)) return err!;
 
-        var file = _fileRepository.GetById(fileId);
-        if (file == null || file.Status != FileStatus.Active)
-            return NotFound(new ApiErrorResponse(404, "NOT_FOUND", "File not found."));
-
-        EnsureTopSecretStepUpIfHeaderProvided(user, session, file.VaultId);
-        var ctx = new VaultAccessContext
-        {
-            VaultId = file.VaultId,
-            RequestedAction = "VIEW",
-            IsOtpVerifiedForTopSecret = session.HasValidTopSecretStepUp(file.VaultId)
-        };
+        var ctx = new VaultAccessContext { VaultId = file.VaultId, RequestedAction = "VIEW", IsOtpVerifiedForTopSecret = session.HasValidTopSecretStepUp(file.VaultId) };
         if (!_accessGuard.Check(user, PermissionCodes.FileView, $"FileId:{fileId}", ctx))
             throw new AccessDeniedException("Permission denied to view file details.", PermissionCodes.FileView, $"FileId:{fileId}");
 
-        var versions = new List<object>();
-        foreach (FileVersion v in _fileRepository.GetVersions(fileId))
-        {
-            versions.Add(new
-            {
-                v.VersionId,
-                v.FileId,
-                v.VersionNumber,
-                v.SizeBytes,
-                fileHashHex = CryptoHelper.ToHexString(v.FileHash),
-                v.UploadedBy,
-                v.UploadedAt
-            });
-        }
-
         var vault = _vaultRepository.GetById(file.VaultId);
         var uploader = _userRepository?.GetById(file.UploadedBy);
+        var versions = _fileRepository.GetVersions(fileId).Select(MapVersionDto).ToList();
 
         return Ok(new
         {
@@ -793,63 +654,30 @@ public class FilesController : ControllerBase
     [HttpPut("files/{fileId:int}")]
     public IActionResult UpdateFileMetadata(int fileId, [FromBody] UpdateFileMetadataRequest req)
     {
-        var user = CurrentUser();
-        var session = CurrentSession();
-        if (user == null || session == null)
-            return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
-
-        var file = _fileRepository.GetById(fileId);
-        if (file == null) return NotFound(new ApiErrorResponse(404, "NOT_FOUND", "File not found."));
-
-        EnsureTopSecretStepUpIfHeaderProvided(user, session, file.VaultId);
-        var updated = _fileService.RenameFile(user, fileId, req.FileName, session);
-        return Ok(MapFileDto(updated));
+        if (!TryGetAuth(out var user, out var session, out var err)) return err!;
+        if (!TryLoadFile(fileId, user, session, activeOnly: false, out _, out err)) return err!;
+        return Ok(MapFileDto(_fileService.RenameFile(user, fileId, req.FileName, session)));
     }
 
     [HttpPost("files/{fileId:int}/versions")]
     [RequestSizeLimit(30 * 1024 * 1024)]
     public IActionResult UploadFileVersion(int fileId, IFormFile file)
     {
-        var user = CurrentUser();
-        var session = CurrentSession();
-        if (user == null || session == null)
-            return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+        if (!TryGetAuth(out var user, out var session, out var err)) return err!;
+        if (!TryLoadFile(fileId, user, session, activeOnly: false, out _, out err)) return err!;
+        if (file == null || file.Length == 0) throw new FileValidationException("Uploaded version payload is empty.");
 
-        var existing = _fileRepository.GetById(fileId);
-        if (existing == null) return NotFound(new ApiErrorResponse(404, "NOT_FOUND", "File not found."));
-
-        if (file == null || file.Length == 0)
-            throw new FileValidationException("Uploaded version payload is empty.");
-
-        EnsureTopSecretStepUpIfHeaderProvided(user, session, existing.VaultId);
         using var stream = file.OpenReadStream();
         var ver = _fileService.UploadNewVersionStream(user, fileId, stream, file.FileName, session);
-
-        return StatusCode(StatusCodes.Status201Created, new
-        {
-            ver.VersionId,
-            ver.FileId,
-            ver.VersionNumber,
-            ver.SizeBytes,
-            fileHashHex = CryptoHelper.ToHexString(ver.FileHash),
-            ver.UploadedBy,
-            ver.UploadedAt
-        });
+        return StatusCode(StatusCodes.Status201Created, MapVersionDto(ver));
     }
 
     [HttpGet("files/{fileId:int}/download")]
     public IActionResult DownloadFile(int fileId, [FromQuery] int? version = null)
     {
-        var user = CurrentUser();
-        var session = CurrentSession();
-        if (user == null || session == null)
-            return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+        if (!TryGetAuth(out var user, out var session, out var err)) return err!;
+        if (!TryLoadFile(fileId, user, session, activeOnly: true, out _, out err)) return err!;
 
-        var existing = _fileRepository.GetById(fileId);
-        if (existing == null || existing.Status != FileStatus.Active)
-            return NotFound(new ApiErrorResponse(404, "NOT_FOUND", "File not found."));
-
-        EnsureTopSecretStepUpIfHeaderProvided(user, session, existing.VaultId);
         var (stream, meta) = _fileService.DownloadFile(user, fileId, version, session);
         return File(stream, meta.ContentType ?? "application/octet-stream", meta.FileName);
     }
@@ -857,43 +685,52 @@ public class FilesController : ControllerBase
     [HttpGet("files/{fileId:int}/verify")]
     public IActionResult VerifyFile(int fileId, [FromQuery] int? version = null)
     {
-        var user = CurrentUser();
-        var session = CurrentSession();
-        if (user == null || session == null)
-            return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+        if (!TryGetAuth(out var user, out var session, out var err)) return err!;
+        if (!TryLoadFile(fileId, user, session, activeOnly: true, out _, out err)) return err!;
 
-        var existing = _fileRepository.GetById(fileId);
-        if (existing == null || existing.Status != FileStatus.Active)
-            return NotFound(new ApiErrorResponse(404, "NOT_FOUND", "File not found."));
-
-        EnsureTopSecretStepUpIfHeaderProvided(user, session, existing.VaultId);
-        var result = _fileService.VerifyFileIntegrity(user, fileId, version, session);
-        return Ok(result);
+        return Ok(_fileService.VerifyFileIntegrity(user, fileId, version, session));
     }
 
     [HttpDelete("files/{fileId:int}")]
     public IActionResult DeleteFile(int fileId)
     {
-        var user = CurrentUser();
-        var session = CurrentSession();
-        if (user == null || session == null)
-            return Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+        if (!TryGetAuth(out var user, out var session, out var err)) return err!;
+        if (!TryLoadFile(fileId, user, session, activeOnly: false, out _, out err)) return err!;
 
-        var existing = _fileRepository.GetById(fileId);
-        if (existing == null) return NotFound(new ApiErrorResponse(404, "NOT_FOUND", "File not found."));
-
-        EnsureTopSecretStepUpIfHeaderProvided(user, session, existing.VaultId);
         _fileService.DeleteFile(user, fileId, session);
         return Ok(new { deleted = true, fileId });
+    }
+
+    private bool TryGetAuth(out User user, out ITopSecretSession session, out IActionResult? errorResult)
+    {
+        user = (HttpContext.Items[SecurityDefaults.CurrentUserItemKey] as User)!;
+        session = (HttpContext.Items[SecurityDefaults.CurrentSessionItemKey] as ITopSecretSession)!;
+        if (user == null || session == null)
+        {
+            errorResult = Unauthorized(new ApiErrorResponse(401, "UNAUTHORIZED", "Authentication required."));
+            return false;
+        }
+        errorResult = null;
+        return true;
+    }
+
+    private bool TryLoadFile(int fileId, User user, ITopSecretSession session, bool activeOnly, out VaultFile file, out IActionResult? errorResult)
+    {
+        file = _fileRepository.GetById(fileId)!;
+        if (file == null || (activeOnly && file.Status != FileStatus.Active))
+        {
+            errorResult = NotFound(new ApiErrorResponse(404, "NOT_FOUND", "File not found."));
+            return false;
+        }
+        EnsureTopSecretStepUpIfHeaderProvided(user, session, file.VaultId);
+        errorResult = null;
+        return true;
     }
 
     private void EnsureTopSecretStepUpIfHeaderProvided(User user, ITopSecretSession session, int vaultId)
     {
         var vault = _vaultRepository.GetById(vaultId);
-        if (vault?.Classification != VaultClassification.TopSecret || user.IsSystemAccount)
-            return;
-
-        if (session.HasValidTopSecretStepUp(vaultId))
+        if (vault?.Classification != VaultClassification.TopSecret || user.IsSystemAccount || session.HasValidTopSecretStepUp(vaultId))
             return;
 
         string? headerOtp = Request.Headers["X-StepUp-Otp"].FirstOrDefault();
@@ -906,8 +743,16 @@ public class FilesController : ControllerBase
         }
     }
 
-    private User? CurrentUser() => HttpContext.Items[SecurityDefaults.CurrentUserItemKey] as User;
-    private ITopSecretSession? CurrentSession() => HttpContext.Items[SecurityDefaults.CurrentSessionItemKey] as ITopSecretSession;
+    private static object MapVersionDto(FileVersion v) => new
+    {
+        v.VersionId,
+        v.FileId,
+        v.VersionNumber,
+        v.SizeBytes,
+        fileHashHex = CryptoHelper.ToHexString(v.FileHash),
+        v.UploadedBy,
+        v.UploadedAt
+    };
 
     private object MapFileDto(VaultFile f)
     {

@@ -44,11 +44,13 @@ public class EmailAndOtpSecurityTests
         await Assert.ThrowsAsync<ArgumentException>(() => strictSender.SendEmailWithResultAsync("invalid-email", "Hi", "Body"));
         await Assert.ThrowsAsync<ArgumentException>(() => strictSender.SendEmailWithResultAsync("u@a.com\r\nBcc:evil@a.com", "Hi", "Body"));
 
-        // SanitizeHeaderValue strips CRLF and BuildOtpHtml escapes HTML script tags
+        // SanitizeHeaderValue strips CRLF and BuildOtpHtml escapes HTML script tags without hidden spam-trigger styles
         Assert.Equal("Line1Injected", EmailSecurityHelper.SanitizeHeaderValue("Line1\r\nInjected"));
         string html = EmailSecurityHelper.BuildOtpHtml("<script>alert(1)</script>", "654321", "LOGIN");
         Assert.DoesNotContain("<script>", html);
         Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;", html);
+        Assert.DoesNotContain("display:none", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("opacity:0", html, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

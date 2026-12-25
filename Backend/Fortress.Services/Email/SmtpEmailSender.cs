@@ -75,7 +75,7 @@ public class SmtpEmailSender : IRichEmailSender
         string? idempotencyKey = null,
         CancellationToken cancellationToken = default)
     {
-        string safeSubject = EmailSecurityHelper.SanitizeHeaderValue($"Fortress Security — {EmailSecurityHelper.FormatPurposeLabel(purpose)} Code");
+        string safeSubject = EmailSecurityHelper.SanitizeHeaderValue($"Fortress Vault - {EmailSecurityHelper.FormatPurposeLabel(purpose)}");
         string html = EmailSecurityHelper.BuildOtpHtml(fullName, otpCode, purpose);
         string text = EmailSecurityHelper.BuildOtpText(fullName, otpCode, purpose);
         return SendCoreAsync(toEmail, safeSubject, text, html, idempotencyKey, cancellationToken);
@@ -131,19 +131,24 @@ public class SmtpEmailSender : IRichEmailSender
 
             using var message = new MailMessage
             {
-                From = new MailAddress(_fromEmail, "Fortress Security Vault", Encoding.UTF8),
+                From = new MailAddress(_fromEmail, "Fortress Vault", Encoding.UTF8),
                 Subject = safeSubject,
                 SubjectEncoding = Encoding.UTF8,
                 BodyEncoding = Encoding.UTF8
             };
             message.To.Add(new MailAddress(safeTo));
+            message.ReplyToList.Add(new MailAddress(_fromEmail, "Fortress Vault", Encoding.UTF8));
             message.Headers.Add("X-Entity-Ref-ID", string.IsNullOrWhiteSpace(idempotencyKey) ? Guid.NewGuid().ToString("N") : EmailSecurityHelper.SanitizeHeaderValue(idempotencyKey));
 
             if (!string.IsNullOrWhiteSpace(htmlBody))
             {
                 string safeText = string.IsNullOrWhiteSpace(plainText) ? StripHtmlFallback(htmlBody) : plainText;
-                message.AlternateViews.Add(AlternateView.CreateAlternateViewFromString(safeText, Encoding.UTF8, MediaTypeNames.Text.Plain));
-                message.AlternateViews.Add(AlternateView.CreateAlternateViewFromString(htmlBody, Encoding.UTF8, MediaTypeNames.Text.Html));
+                var plainView = AlternateView.CreateAlternateViewFromString(safeText, Encoding.UTF8, MediaTypeNames.Text.Plain);
+                plainView.TransferEncoding = TransferEncoding.QuotedPrintable;
+                var htmlView = AlternateView.CreateAlternateViewFromString(htmlBody, Encoding.UTF8, MediaTypeNames.Text.Html);
+                htmlView.TransferEncoding = TransferEncoding.QuotedPrintable;
+                message.AlternateViews.Add(plainView);
+                message.AlternateViews.Add(htmlView);
             }
             else
             {
