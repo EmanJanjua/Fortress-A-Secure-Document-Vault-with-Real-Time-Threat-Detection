@@ -1,5 +1,5 @@
 # Module 11 – Threat Detection
-
+**Author / Contributor:** Zunaisha Tahir
 **Single-File Basic OOP Implementation:** `Module11_ThreatDetection.cs`
 
 ## Contents

@@ -1,5 +1,5 @@
 # Module 12 – Threat Scoring
-
+**Author / Contributor:** Zunaisha Tahir
 **Single-File Basic OOP Implementation:** `Module12_ThreatScoring.cs`
 
 ## Contents
