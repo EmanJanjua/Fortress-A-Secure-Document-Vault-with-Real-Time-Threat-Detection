@@ -25,6 +25,9 @@ public static class AuditHashChainCalculator
     public const int MaxResourceLength = 250;
     public const int MaxIpOrDeviceLength = 150;
 
+    /// <summary>
+    /// 32-byte all-zero anchor used as PrevHash for the first entry in the audit chain.
+    /// </summary>
     public static readonly byte[] GenesisPrevHash = new byte[32];
 
     /// <summary>
@@ -40,6 +43,9 @@ public static class AuditHashChainCalculator
         return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
     }
 
+    /// <summary>
+    /// Computes the canonical SHA-256 entry hash linking this audit record to the previous hash.
+    /// </summary>
     public static byte[] ComputeEntryHash(
         DateTime timestampUtc,
         int? userId,
@@ -75,6 +81,9 @@ public static class AuditHashChainCalculator
         return CryptoHelper.ComputeSha256(canonical);
     }
 
+    /// <summary>
+    /// Compares two 32-byte SHA-256 hashes in constant time.
+    /// </summary>
     public static bool HashesMatch(byte[]? leftHash, byte[]? rightHash)
     {
         if (leftHash == null || rightHash == null || leftHash.Length != 32 || rightHash.Length != 32)

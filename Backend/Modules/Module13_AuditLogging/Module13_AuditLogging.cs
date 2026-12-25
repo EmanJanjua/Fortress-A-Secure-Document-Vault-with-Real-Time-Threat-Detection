@@ -23,16 +23,25 @@ public class AuditExportRow
 /// </summary>
 public static class AuditLogHelper
 {
+    /// <summary>
+    /// Normalizes an audit action name and falls back to UNKNOWN_ACTION when empty.
+    /// </summary>
     public static string NormalizeAction(string action)
     {
         return string.IsNullOrWhiteSpace(action) ? "UNKNOWN_ACTION" : action.Trim();
     }
 
+    /// <summary>
+    /// Returns true when the audit outcome represents an allowed operation.
+    /// </summary>
     public static bool IsActionAllowed(AuditResult result)
     {
         return result == AuditResult.Allowed;
     }
 
+    /// <summary>
+    /// Formats audit export rows into an RFC-4180-safe CSV report.
+    /// </summary>
     public static string BuildCsv(IReadOnlyList<AuditExportRow> rows)
     {
         var sb = new System.Text.StringBuilder();
@@ -43,9 +52,14 @@ public static class AuditLogHelper
 
         foreach (AuditExportRow row in rows)
         {
+            if (row == null)
+                continue;
+
             string safeResource = (row.Resource ?? string.Empty).Replace("\"", "\"\"");
             string safeEmail = (row.PerformerEmail ?? string.Empty).Replace("\"", "\"\"");
-            sb.AppendLine($"{row.LogId},\"{row.TimestampUtc:O}\",\"{safeEmail}\",\"{row.Action}\",\"{safeResource}\",{row.Result},{row.IsOverride},{row.EntryHashHex}");
+            string safeAction = (row.Action ?? string.Empty).Replace("\"", "\"\"");
+            string safeHash = row.EntryHashHex ?? string.Empty;
+            sb.AppendLine($"{row.LogId},\"{row.TimestampUtc:O}\",\"{safeEmail}\",\"{safeAction}\",\"{safeResource}\",{row.Result},{row.IsOverride},{safeHash}");
         }
 
         return sb.ToString();

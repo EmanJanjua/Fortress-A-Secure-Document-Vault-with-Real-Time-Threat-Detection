@@ -26,6 +26,9 @@ public class SecurityAnalyticsSummary
 /// </summary>
 public static class ThreatAnalyticsCalculator
 {
+    /// <summary>
+    /// Returns the total count of failed authentication attempts recorded in dbo.LoginAttempts.
+    /// </summary>
     public static int CountFailedLogins(DatabaseConnection? db)
     {
         if (db == null)
@@ -44,6 +47,9 @@ public static class ThreatAnalyticsCalculator
         }
     }
 
+    /// <summary>
+    /// Finds the UTC date with the highest number of recorded threat events.
+    /// </summary>
     public static (string ActivityDate, int EventCount) FindHighestSuspiciousDay(DatabaseConnection? db)
     {
         if (db == null)
@@ -77,8 +83,12 @@ public static class ThreatAnalyticsCalculator
         return ("N/A", 0);
     }
 
-    public static string BuildAnalyticsCsv(SecurityAnalyticsSummary summary)
+    /// <summary>
+    /// Formats the 4 dashboard security analytics metrics into a downloadable CSV summary.
+    /// </summary>
+    public static string BuildAnalyticsCsv(SecurityAnalyticsSummary? summary)
     {
+        summary ??= new SecurityAnalyticsSummary();
         var sb = new StringBuilder();
         sb.AppendLine("Metric,Details,Value");
         sb.AppendLine($"FailedLogins,\"Total failed authentication attempts\",{summary.FailedLoginsCount}");
