@@ -41,56 +41,124 @@ Fortress is a role-based secure document vault with SHA-256 file integrity check
 
 ## Exact Fresh Clone, Build & Run Steps (Live Demo)
 
-### 1. Clone & Open the Repository
-```powershell
-git clone https://github.com/EmanJanjua/Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection.git
-cd Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection
-```
-Open the cloned `Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection` folder in **VS Code** (`File → Open Folder...`), then open VS Code Terminal (**`` Ctrl + ` ``**).
+Run each command **one at a time** (copy each single-line block on GitHub and press **Enter**).  
+> **Important:** Do **not** run `git clone` inside `C:\WINDOWS` (Windows blocks folder creation there with `Permission denied`). Create `C:\Fortress_Demo` first so you always know the exact folder location: **`This PC → Local Disk (C:) → Fortress_Demo`**.
+
+### 1. Create Demo Folder & Clone From GitHub
+Open **Windows PowerShell** and run one line at a time:
+
+1. Create a clean folder on `C:`:
+   ```powershell
+   mkdir C:\Fortress_Demo -Force
+   ```
+2. Move into that folder:
+   ```powershell
+   cd C:\Fortress_Demo
+   ```
+3. Clone the repository (downloads into `C:\Fortress_Demo\Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection`):
+   ```powershell
+   git clone https://github.com/EmanJanjua/Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection.git
+   ```
+4. Enter the cloned project folder:
+   ```powershell
+   cd Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection
+   ```
+5. Check the exact folder path (or open it in File Explorer / VS Code):
+   ```powershell
+   pwd
+   ```
+   ```powershell
+   explorer .
+   ```
+   Now open **VS Code** → **File → Open Folder...** → select **`This PC → Local Disk (C:) → Fortress_Demo → Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection`** → **Select Folder**, then open VS Code Terminal (**`` Ctrl + ` ``**).
+
+---
 
 ### 2. Configure Gmail SMTP (`.env` for Real OTP Emails)
-**Why `.env` is not visible on GitHub and must be created manually:**  
-As a security best practice, real Gmail credentials and 16-character Google App Passwords must never be committed to public version control (and GitHub secret protection blocks exposed credentials). Because `.gitignore` excludes `.env`, the file does not appear in a fresh `git clone` and must be created manually once on the demo machine to enable real Gmail delivery:
+**Why `.env` is not shown on GitHub and must be created manually:**  
+Real Gmail credentials and 16-character Google App Passwords must never be committed to public version control (and GitHub secret scanning blocks exposed credentials). Because `.gitignore` excludes `.env`, it does not come with `git clone` and must be created once inside the cloned root folder to send real Gmail emails:
 
-1. In VS Code Explorer, create a file named **`.env`** in the **repository root** (same level as `README.md`).
+1. In VS Code's left **Explorer** sidebar, click the empty space next to **`README.md`** (or click the **New File** icon at the top of Explorer), type **`.env`**, and press **Enter**.  
+   *(Exact path: `C:\Fortress_Demo\Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection\.env`)*
 2. Paste your SMTP credentials and press **`Ctrl + S`** to save:
    ```env
    Smtp__FromEmail=<your-gmail-address>
    Smtp__Password=<your-16-char-google-app-password>
    Email__EnableConsoleFallback=false
    ```
-*(If `.env` is omitted, `Email:EnableConsoleFallback=true` in `Backend/Fortress.Api/appsettings.json` automatically prints OTP codes in the Backend terminal during Development demos.)*
+*(If `.env` is omitted, `Email:EnableConsoleFallback=true` in `Backend/Fortress.Api/appsettings.json` prints OTP codes directly inside the Backend terminal during Development demos.)*
+
+---
 
 ### 3. Set Up SQL Server Database (`FortressDB`)
-In the VS Code Terminal (at the repository root), run:
-```powershell
-cd Database\Scripts
-sqlcmd -S ".\SQLEXPRESS" -E -C -I -b -i "RunAll.sql"
-cd ..\..
-```
-*(If `FortressDB` already exists on the machine from an older commit, run `Database/Migrations/003_SuperUserSystemIdAndApprovalWorkflow.sql`, `Database/Migrations/004_ApprovalPasswordSetupAndSuperUserReplacement.sql`, `Database/StoredProcedures/01_UserAndRoleProcedures.sql`, and `Database/Triggers/01_TR_ProtectSuperUser.sql` in order instead.)*
+In VS Code Terminal (verify the prompt starts with `PS C:\Fortress_Demo\Fortress-A-Secure-Document-Vault-with-Real-Time-Threat-Detection>`), run one line at a time:
 
-### 4. Restore, Build, Test & Run the Backend API (C# / .NET)
-In the same VS Code Terminal, run:
-```powershell
-dotnet restore Backend\Fortress.sln
-dotnet build Backend\Fortress.sln
-dotnet test Backend\Fortress.sln
-dotnet run --project Backend\Fortress.Api --urls http://127.0.0.1:5199
-```
-Wait for `Now listening on: http://127.0.0.1:5199` and **keep this terminal open**.
+1. Enter `Database\Scripts`:
+   ```powershell
+   cd Database\Scripts
+   ```
+2. Run the master setup script (creates `FortressDB`, 18 tables, stored procedures, views, triggers, seed data, and Migration `004`):
+   ```powershell
+   sqlcmd -S ".\SQLEXPRESS" -E -C -I -b -i "RunAll.sql"
+   ```
+3. Return to the project root folder:
+   ```powershell
+   cd ..\..
+   ```
+*(If `FortressDB` already exists on the machine from an older commit, execute `Database/Migrations/003_SuperUserSystemIdAndApprovalWorkflow.sql`, `Database/Migrations/004_ApprovalPasswordSetupAndSuperUserReplacement.sql`, `Database/StoredProcedures/01_UserAndRoleProcedures.sql`, and `Database/Triggers/01_TR_ProtectSuperUser.sql` in SSMS or `sqlcmd -I` instead.)*
 
-### 5. Run the Frontend (`http://127.0.0.1:5500`)
-1. In VS Code Explorer, expand `Frontend/`.
-2. Right-click **`Frontend/index.html`** → **Open with Live Server** (opens at `http://127.0.0.1:5500/Frontend/index.html`).
-   - *(Alternative if Live Server is unavailable: open a second terminal and run `python -m http.server 5500 --directory Frontend`, then open `http://127.0.0.1:5500/index.html`.)*
-3. `Frontend/js/api.js` automatically connects port `5500` to `http://127.0.0.1:5199/api`.
+---
+
+### 4. Restore, Build, Test & Start the Backend API (`http://127.0.0.1:5199`)
+Run one line at a time at the project root:
+
+1. Restore NuGet packages:
+   ```powershell
+   dotnet restore Backend\Fortress.sln
+   ```
+2. Build the complete .NET solution:
+   ```powershell
+   dotnet build Backend\Fortress.sln
+   ```
+3. Run automated unit & integration tests (optional verification):
+   ```powershell
+   dotnet test Backend\Fortress.sln
+   ```
+4. Start the Backend API (**keep this terminal window open** until demo ends):
+   ```powershell
+   dotnet run --project Backend\Fortress.Api --urls http://127.0.0.1:5199
+   ```
+   Wait until it displays: `Now listening on: http://127.0.0.1:5199`.
+
+---
+
+### 5. Launch the Frontend (`http://127.0.0.1:5500`)
+1. In VS Code Explorer, expand **`Frontend/`**.
+2. Right-click **`Frontend/index.html`** → **Open with Live Server** (opens `http://127.0.0.1:5500/Frontend/index.html`).
+3. *(Alternative if Live Server extension is not installed: click **`+`** in VS Code Terminal to open a second terminal and run the command below, then open `http://127.0.0.1:5500/index.html` in Chrome/Edge.)*
+   ```powershell
+   python -m http.server 5500 --directory Frontend
+   ```
+4. `Frontend/js/api.js` automatically connects port `5500` to `http://127.0.0.1:5199/api`.
+
+---
 
 ### 6. Initial Login for Demo
 - **Super User Sign-In (`pages/auth/superuser-login.html`):**
-  - **System ID:** `SYS-ADMIN-001`
+  - **System ID:** `SYS-ADMIN-001` *(fresh database)*
   - **Temporary Initial Password:** `Admin@Fortress2026!` *(prompts to set a new permanent password on first login)*
 - **Regular User Registration (`pages/auth/register.html`):**
-  1. Register with Full Name + Email → verify the 6-digit OTP (from Gmail or Backend console log).
-  2. Sign in as Super User (`Users & Roles`), approve the pending user, and assign a role (`Security Admin`, `Vault Manager`, `Member`, `Guest`, or `Auditor`).
-  3. Return to the registration/login screen to set the user's permanent password and enter their role-specific dashboard.
+  1. Register with Full Name + Email → verify the 6-digit OTP (from Gmail inbox or Backend console log).
+  2. Sign in as Super User (`Users & Roles`), approve the pending account, and assign a role (`Security Admin`, `Vault Manager`, `Member`, `Guest`, or `Auditor`).
+  3. Return to the registration/login screen to set the user's permanent password and access their role-specific dashboard.
+
+---
+
+### 7. Optional: Delete Practice Demo Folder When Finished
+Close VS Code first, then run in a normal PowerShell window:
+```powershell
+Stop-Process -Name "Fortress.Api" -Force -ErrorAction SilentlyContinue
+```
+```powershell
+Remove-Item -LiteralPath "C:\Fortress_Demo" -Recurse -Force
+```
